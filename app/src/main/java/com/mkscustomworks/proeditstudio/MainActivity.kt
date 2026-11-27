@@ -193,10 +193,10 @@ class MainActivity : ComponentActivity() {
             builder.build()
         }
         val target = index.coerceIn(0, items.lastIndex)
-        p.setMediaItems(items, target, localPositionMs.coerceAtLeast(0L))
-        p.prepare()
         p.setVideoEffects(listOf(androidx.media3.effect.ScaleAndRotateTransformation.Builder()
             .setRotationDegrees(clipState[target].rotationDegrees).build()))
+        p.setMediaItems(items, target, localPositionMs.coerceAtLeast(0L))
+        p.prepare()
         if (autoPlay) p.play() else p.pause()
     }
 
@@ -604,7 +604,13 @@ class MainActivity : ComponentActivity() {
                 }
                 val index = exo.currentMediaItemIndex
                 playhead = if (index in clipState.indices) {
-                    if (selectedClip != index) selectedClip = index
+                    if (selectedClip != index) {
+                        selectedClip = index
+                        clipState.getOrNull(index)?.let { clip ->
+                            exo.setVideoEffects(listOf(androidx.media3.effect.ScaleAndRotateTransformation.Builder()
+                                .setRotationDegrees(clip.rotationDegrees).build()))
+                        }
+                    }
                     clipState.take(index).sumOf { it.lengthMs } + (exo.currentPosition / clipState[index].speed).toLong()
                 } else 0L
                 delay(100L)
