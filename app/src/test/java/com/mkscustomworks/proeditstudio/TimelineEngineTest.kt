@@ -83,6 +83,17 @@ class TimelineEngineTest {
         assertEquals(2_500L, clips[1].timelineLengthMs)
     }
 
+    @Test fun speedCurveIntegratesTimelineAndMapsTimelineOffsetsToSource() {
+        val clip = VideoClip(
+            sourceUri = "content://video/curve",
+            sourceDurationMs = 10_000L,
+            speedPoints = listOf(SpeedPoint(0L, 2f), SpeedPoint(5_000L, 1f))
+        )
+        assertEquals(7_500L, clip.timelineLengthMs)
+        assertEquals(5_000L, clip.sourceOffsetForTimelineOffset(2_500L))
+        assertEquals(7_500L, clip.sourceOffsetForTimelineOffset(5_000L))
+    }
+
     @Test fun projectHistoryUndoesAndRedoesTimelineEdits() {
         val initial = EditorProject()
         val history = ProjectHistory(initial)
