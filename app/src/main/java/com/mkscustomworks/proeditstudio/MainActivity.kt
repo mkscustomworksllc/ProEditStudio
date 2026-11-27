@@ -126,6 +126,8 @@ class MainActivity : ComponentActivity() {
     private var exportProgress by mutableStateOf(0f)
     private var overlayText by mutableStateOf("")
     private var overlayImageUri by mutableStateOf<String?>(null)
+    private var overlayScale by mutableStateOf(0.28f)
+    private var overlayAlpha by mutableStateOf(1f)
     private var overlayBitmap: android.graphics.Bitmap? = null
     private var overlayTextSizeSp by mutableStateOf(28f)
     private var overlayTextColor by mutableIntStateOf(android.graphics.Color.WHITE)
@@ -228,7 +230,8 @@ class MainActivity : ComponentActivity() {
         if (clip.contrast != 0f) effects.add(androidx.media3.effect.Contrast(clip.contrast.coerceIn(-1f, 1f)))
         overlayBitmap?.let { bitmap ->
             val settings = androidx.media3.effect.StaticOverlaySettings.Builder()
-                .setScale(0.28f, 0.28f)
+                .setScale(overlayScale, overlayScale)
+                .setAlphaScale(overlayAlpha)
                 .setOverlayFrameAnchor(1f, -1f)
                 .setBackgroundFrameAnchor(0.82f, -0.82f)
                 .build()
@@ -471,6 +474,8 @@ class MainActivity : ComponentActivity() {
             .put("canvas_ratio", canvasRatio)
             .put("overlay_text", overlayText)
             .put("overlay_image_uri", overlayImageUri)
+            .put("overlay_scale", overlayScale)
+            .put("overlay_alpha", overlayAlpha)
             .put("text_size", overlayTextSizeSp)
             .put("text_color", overlayTextColor)
             .put("export_height", exportHeight)
@@ -496,6 +501,8 @@ class MainActivity : ComponentActivity() {
             .putString("canvas_ratio", canvasRatio)
             .putString("overlay_text", overlayText)
             .putString("overlay_image_uri", overlayImageUri)
+            .putFloat("overlay_scale", overlayScale)
+            .putFloat("overlay_alpha", overlayAlpha)
             .putFloat("text_size", overlayTextSizeSp)
             .putInt("text_color", overlayTextColor)
             .putInt("export_height", exportHeight)
@@ -549,6 +556,8 @@ class MainActivity : ComponentActivity() {
         while (audioTrackFadeOutMs.size < audioTrackUris.size) audioTrackFadeOutMs.add(0L)
         overlayText = preferences.getString("overlay_text", "") ?: ""
         restoreOverlayImage(preferences.getString("overlay_image_uri", null))
+        overlayScale = preferences.getFloat("overlay_scale", 0.28f).coerceIn(0.1f, 0.8f)
+        overlayAlpha = preferences.getFloat("overlay_alpha", 1f).coerceIn(0.1f, 1f)
         overlayTextSizeSp = preferences.getFloat("text_size", 28f).coerceIn(12f, 72f)
         overlayTextColor = preferences.getInt("text_color", android.graphics.Color.WHITE)
         canvasRatio = preferences.getString("canvas_ratio", "Original") ?: "Original"
@@ -613,6 +622,8 @@ class MainActivity : ComponentActivity() {
         canvasRatio = snapshot.optString("canvas_ratio", "Original")
         overlayText = snapshot.optString("overlay_text", "")
         restoreOverlayImage(snapshot.optString("overlay_image_uri", null))
+        overlayScale = snapshot.optDouble("overlay_scale", 0.28).toFloat().coerceIn(0.1f, 0.8f)
+        overlayAlpha = snapshot.optDouble("overlay_alpha", 1.0).toFloat().coerceIn(0.1f, 1f)
         overlayTextSizeSp = snapshot.optDouble("text_size", 28.0).toFloat().coerceIn(12f, 72f)
         overlayTextColor = snapshot.optInt("text_color", android.graphics.Color.WHITE)
         exportHeight = snapshot.optInt("export_height", 1080).coerceIn(720, 1080)
@@ -644,6 +655,8 @@ class MainActivity : ComponentActivity() {
         audioTrackFadeOutMs.clear()
         overlayText = ""
         restoreOverlayImage(null)
+        overlayScale = 0.28f
+        overlayAlpha = 1f
         canvasRatio = "Original"
         exportHeight = 1080
         exportFps = 30
@@ -1233,9 +1246,21 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     }
-                    "Overlay" -> Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(8.dp), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                        ToolAction("＋ Add image", true) { overlayPicker.launch(arrayOf("image/*")) }
-                        ToolAction("Remove image", overlayImageUri != null) { restoreOverlayImage(null); applySelectedPreviewEffects(); saveProject(); status = "Image overlay removed" }
+                    "Overlay" -> Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                            ToolAction("＋ Add image", true) { overlayPicker.launch(arrayOf("image/*")) }
+                            ToolAction("Remove image", overlayImageUri != null) { restoreOverlayImage(null); applySelectedPreviewEffects(); saveProject(); status = "Image overlay removed" }
+                        }
+                        var draftOverlayScale by remember(overlayImageUri, overlayScale) { mutableStateOf(overlayScale) }
+                        var draftOverlayAlpha by remember(overlayImageUri, overlayAlpha) { mutableStateOf(overlayAlpha) }
+                        Text("Overlay size · ${(draftOverlayScale * 100).toInt()}%", color = Color(0xFFB8C1CC), fontSize = 10.sp)
+                        Slider(value = draftOverlayScale, onValueChange = { draftOverlayScale = it }, onValueChangeFinished = {
+                            overlayScale = draftOverlayScale; applySelectedPreviewEffects(); saveProject()
+                        }, valueRange = 0.1f..0.8f, enabled = overlayImageUri != null)
+                        Text("Overlay opacity · ${(draftOverlayAlpha * 100).toInt()}%", color = Color(0xFFB8C1CC), fontSize = 10.sp)
+                        Slider(value = draftOverlayAlpha, onValueChange = { draftOverlayAlpha = it }, onValueChangeFinished = {
+                            overlayAlpha = draftOverlayAlpha; applySelectedPreviewEffects(); saveProject()
+                        }, valueRange = 0.1f..1f, enabled = overlayImageUri != null)
                     }
                     "Speed" -> Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
                         Text("Playback speed  ·  ${String.format(Locale.US, "%.2f", selected?.speed ?: 1f)}x", color = Color.White, fontSize = 12.sp)
