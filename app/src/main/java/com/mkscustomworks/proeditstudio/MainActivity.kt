@@ -1,6 +1,8 @@
 package com.mkscustomworks.proeditstudio
 
 import android.app.Activity
+import android.content.ClipData
+import android.view.DragEvent
 import android.content.ContentValues
 import android.content.Intent
 import android.graphics.Color
@@ -54,6 +56,7 @@ class MainActivity : Activity() {
     private var player: ExoPlayer? = null
     private var selectedUri: Uri? = null
     private val clipUris = mutableListOf<Uri>()
+    private var selectedClipIndex = 0
     private lateinit var clipListPanel: LinearLayout
     private var durationMs = 0L
     private var trimStartMs = 0L
@@ -320,14 +323,91 @@ class MainActivity : Activity() {
     private fun refreshClipList() {
         if (!::clipListPanel.isInitialized) return
         clipListPanel.removeAllViews()
-        clipUris.forEachIndexed { index, uri ->
-            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-            row.addView(makeText("Clip ${index + 1}", 13f, Color.WHITE), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            row.addView(makeButton("↑") { if (index > 0) { val v = clipUris.removeAt(index); clipUris.add(index - 1, v); rebuildPlaylist() } })
-            row.addView(makeButton("↓") { if (index < clipUris.lastIndex) { val v = clipUris.removeAt(index); clipUris.add(index + 1, v); rebuildPlaylist() } })
-            row.addView(makeButton("×") { if (clipUris.size > 1) { clipUris.removeAt(index); rebuildPlaylist() } })
-            clipListPanel.addView(row)
+        val strip = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            clipListPanel.addView(this, matchWidth())
         }
+        val cards = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        strip.addView(cards)
+        clipUris.forEachIndexed { index, uri ->
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                setPadding(dp(14), dp(12), dp(14), dp(12))
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = dp(12).toFloat()
+                    setColor(if (index == selectedClipIndex) Color.rgb(36, 91, 151) else Color.rgb(48, 54, 65))
+                    setStroke(dp(if (index == selectedClipIndex) 2 else 1),
+                        if (index == selectedClipIndex) Color.rgb(105, 180, 255) else Color.rgb(75, 84, 99))
+                }
+                minimumWidth = dp(112)
+                tag = index
+                setOnClickListener {
+                    selectedClipIndex = index
+                    player?.seekTo(index, 0L)
+                    player?.pause()
+                    playButton.text = "Play"
+                    refreshClipList()
+                }
+                setOnLongClickListener {
+                    val dragData = ClipData.newPlainText("clip-index", index.toString())
+                    val shadow = View.DragShadowBuilder(this)
+                    if (android.os.Build.VERSION.SDK_INT >= 24) {
+                        startDragAndDrop(dragData, shadow, index, 0)
+                    } else {
+                        @Suppress("DEPRECATION")
+                        startDrag(dragData, shadow, index, 0)
+                    }
+                    true
+                }
+                setOnDragListener { target, event ->
+                    when (event.action) {
+                        DragEvent.ACTION_DRAG_STARTED -> event.clipDescription?.hasMimeType("text/plain") == true
+                        DragEvent.ACTION_DRAG_ENTERED -> {
+                            target.alpha = 0.65f
+                            true
+                        }
+                        DragEvent.ACTION_DRAG_EXITED -> {
+                            target.alpha = 1f
+                            true
+                        }
+                        DragEvent.ACTION_DROP -> {
+                            val from = event.localState as? Int
+                            val to = target.tag as? Int
+                            if (from != null && to != null && from in clipUris.indices && to in clipUris.indices && from != to) {
+                                val moving = clipUris.removeAt(from)
+                                clipUris.add(to, moving)
+                                selectedClipIndex = to
+                                rebuildPlaylist()
+                            }
+                            target.alpha = 1f
+                            true
+                        }
+                        DragEvent.ACTION_DRAG_ENDED -> {
+                            target.alpha = 1f
+                            true
+                        }
+                        else -> true
+                    }
+                }
+            }
+            card.addView(makeText("CLIP ${index + 1}", 12f, Color.rgb(177, 211, 245)).apply {
+                setTypeface(null, android.graphics.Typeface.BOLD)
+            })
+            card.addView(makeText(if (index == selectedClipIndex) "Selected" else "Hold + drag", 11f, Color.LTGRAY).apply {
+                setPadding(0, dp(5), 0, 0)
+            })
+            cards.addView(card, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(76)).apply {
+                rightMargin = dp(8)
+            })
+        }
+        clipListPanel.addView(makeText("Hold a clip and drag it onto another clip to change the order.", 11f, Color.LTGRAY).apply {
+            setPadding(0, dp(8), 0, dp(8))
+        })
         clipListPanel.addView(makeButton("＋ Add more clips") { openVideoPicker() }, matchWidth())
     }
 
