@@ -65,6 +65,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.input.pointer.pointerInput
@@ -141,6 +142,56 @@ private data class CompositionVisualInput(
     val textLayer: TextLayer? = null,
     val trackIndex: Int = 0
 )
+
+@Composable
+private fun TimelineVideoLayer(
+    frame: VideoLayerFrame,
+    playing: Boolean,
+    isImage: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val clip = frame.clip
+    val layerPlayer = remember(clip.id) {
+        ExoPlayer.Builder(context).build().apply {
+            volume = 0f
+            repeatMode = Player.REPEAT_MODE_OFF
+        }
+    }
+    DisposableEffect(layerPlayer) {
+        onDispose { layerPlayer.release() }
+    }
+    LaunchedEffect(clip.id, clip.sourceInMs, clip.sourceOutMs, isImage) {
+        val builder = MediaItem.Builder().setUri(Uri.parse(clip.sourceUri))
+        if (isImage) {
+            builder.setImageDurationMs(clip.timelineLengthMs.coerceAtLeast(250L))
+        } else {
+            builder.setClippingConfiguration(
+                MediaItem.ClippingConfiguration.Builder()
+                    .setStartPositionMs(clip.sourceInMs)
+                    .setEndPositionMs(clip.sourceOutMs)
+                    .build()
+            )
+        }
+        layerPlayer.setMediaItem(builder.build())
+        layerPlayer.setPlaybackSpeed(clip.speedPoints.firstOrNull()?.multiplier ?: 1f)
+        layerPlayer.prepare()
+    }
+    LaunchedEffect(frame.sourcePositionMs, playing) {
+        val target = (frame.sourcePositionMs - clip.sourceInMs).coerceIn(0L, clip.sourceLengthMs)
+        if (kotlin.math.abs(layerPlayer.currentPosition - target) > 300L) {
+            layerPlayer.seekTo(target)
+        }
+        if (playing) layerPlayer.play() else layerPlayer.pause()
+    }
+    AndroidView(
+        factory = { viewContext ->
+            android.view.TextureView(viewContext).apply { layerPlayer.setVideoTextureView(this) }
+        },
+        update = { layerPlayer.setVideoTextureView(it) },
+        modifier = modifier
+    )
+}
 
 class MainActivity : ComponentActivity() {
     private val clipState = mutableStateListOf<EditClip>()
