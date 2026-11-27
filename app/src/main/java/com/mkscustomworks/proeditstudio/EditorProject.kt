@@ -27,11 +27,11 @@ data class Transform2D(
     val rotationDegrees: Float = 0f,
     val opacity: Float = 1f,
     val fitMode: FitMode = FitMode.FIT
-)
+) : java.io.Serializable
 
-data class Keyframe<T>(val timeMs: Long, val value: T)
+data class Keyframe<T>(val timeMs: Long, val value: T) : java.io.Serializable
 
-data class SpeedPoint(val timeMs: Long, val multiplier: Float)
+data class SpeedPoint(val timeMs: Long, val multiplier: Float) : java.io.Serializable
 
 data class ColorAdjustments(
     val exposure: Float = 0f,
@@ -45,7 +45,7 @@ data class ColorAdjustments(
     val fade: Float = 0f,
     val vignette: Float = 0f,
     val sharpen: Float = 0f
-)
+) : java.io.Serializable
 
 data class VideoClip(
     val id: String = UUID.randomUUID().toString(),
@@ -67,7 +67,7 @@ data class VideoClip(
     val reverse: Boolean = false,
     val transitionOut: TransitionKind = TransitionKind.NONE,
     val transitionDurationMs: Long = 500L
-)  : java.io.Serializable {
+) : java.io.Serializable {
     val sourceLengthMs: Long get() = (sourceOutMs - sourceInMs).coerceAtLeast(0L)
 
     /** Speed-point timeMs values are source-time offsets from this clip's sourceInMs. */
@@ -78,12 +78,12 @@ data class VideoClip(
             ?: 1f
 
     val timelineLengthMs: Long
-        get()  : java.io.Serializable {
+        get() {
             if (sourceLengthMs <= 0L) return 0L
             val boundaries = speedPoints.map { it.timeMs }.filter { it > 0L && it < sourceLengthMs }.distinct().sorted()
             var sourceCursor = 0L
             var timelineDuration = 0.0
-            for (boundary in boundaries + sourceLengthMs)  : java.io.Serializable {
+            for (boundary in boundaries + sourceLengthMs) {
                 timelineDuration += (boundary - sourceCursor).coerceAtLeast(0L) / speedAtSourceOffset(sourceCursor).toDouble()
                 sourceCursor = boundary
             }
@@ -96,10 +96,10 @@ data class VideoClip(
         val boundaries = speedPoints.map { it.timeMs }.filter { it > 0L && it < sourceLengthMs }.distinct().sorted()
         var sourceCursor = 0L
         var timelineCursor = 0.0
-        for (boundary in boundaries + sourceLengthMs)  : java.io.Serializable {
+        for (boundary in boundaries + sourceLengthMs) {
             val speed = speedAtSourceOffset(sourceCursor).toDouble()
             val segmentTimeline = (boundary - sourceCursor).coerceAtLeast(0L) / speed
-            if (target.toDouble() <= timelineCursor + segmentTimeline)  : java.io.Serializable {
+            if (target.toDouble() <= timelineCursor + segmentTimeline) {
                 return (sourceCursor + ((target - timelineCursor).coerceAtLeast(0.0) * speed).toLong())
                     .coerceIn(sourceCursor, boundary)
             }
@@ -136,7 +136,7 @@ data class AudioClip(
     val fadeInMs: Long = 0L,
     val fadeOutMs: Long = 0L,
     val volumeKeyframes: List<Keyframe<Float>> = emptyList()
-)  : java.io.Serializable {
+) : java.io.Serializable {
     val sourceLengthMs: Long get() = (sourceOutMs - sourceInMs).coerceAtLeast(0L)
     val timelineEndMs: Long get() = timelineStartMs + sourceLengthMs
 }
@@ -156,7 +156,7 @@ data class TextLayer(
     val alignment: String = "center",
     val transform: Transform2D = Transform2D(),
     val opacityKeyframes: List<Keyframe<Float>> = emptyList()
-)
+) : java.io.Serializable
 
 data class OverlayLayer(
     val id: String = UUID.randomUUID().toString(),
@@ -165,9 +165,9 @@ data class OverlayLayer(
     val durationMs: Long,
     val transform: Transform2D = Transform2D(),
     val opacityKeyframes: List<Keyframe<Float>> = emptyList()
-)
+) : java.io.Serializable
 
-data class TimelineMarker(val id: String = UUID.randomUUID().toString(), val positionMs: Long, val label: String = "Marker", val colorArgb: Int = -1)
+data class TimelineMarker(val id: String = UUID.randomUUID().toString(), val positionMs: Long, val label: String = "Marker", val colorArgb: Int = -1) : java.io.Serializable
 
 data class ExportSettings(
     val resolution: ExportResolution = ExportResolution.SOURCE,
@@ -175,7 +175,7 @@ data class ExportSettings(
     val bitrateMbps: Int = 12,
     val codec: ExportCodec = ExportCodec.H264,
     val includeAudio: Boolean = true
-)
+) : java.io.Serializable
 
 data class EditorProject(
     val id: String = UUID.randomUUID().toString(),
@@ -190,7 +190,7 @@ data class EditorProject(
     val markers: List<TimelineMarker> = emptyList(),
     val exportSettings: ExportSettings = ExportSettings(),
     val playheadMs: Long = 0L
-)  : java.io.Serializable {
+) : java.io.Serializable {
     val durationMs: Long
         get() = maxOf(
             videoTracks.flatten().maxOfOrNull { it.timelineEndMs } ?: 0L,
