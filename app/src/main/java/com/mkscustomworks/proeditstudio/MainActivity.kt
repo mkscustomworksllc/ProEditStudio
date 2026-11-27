@@ -1524,18 +1524,24 @@ class MainActivity : ComponentActivity() {
             while (true) {
                 isPlaying = exo.isPlaying
                 audioPlayers.forEach { audioPlayer ->
-                    if (exo.isPlaying) {
-                        val target = playhead.coerceAtLeast(0L)
-                        val audioIndex = audioPlayers.indexOf(audioPlayer)
-                        val baseGain = audioTrackVolumes.getOrNull(audioIndex) ?: 1f
-                        val localAudioMs = audioPlayer.currentPosition
-                        val audioDurationMs = audioPlayer.duration.takeIf { it > 0L && it != C.TIME_UNSET } ?: 0L
-                        val fadeIn = audioTrackFadeInMs.getOrNull(audioIndex) ?: 0L
-                        val fadeOut = audioTrackFadeOutMs.getOrNull(audioIndex) ?: 0L
+                    val audioIndex = audioPlayers.indexOf(audioPlayer)
+                    val audioClip = editorProject.audioTracks.flatten().getOrNull(audioIndex)
+                    val timelineStart = audioClip?.timelineStartMs ?: 0L
+                    val localTimelineMs = playhead - timelineStart
+                    val sourceLength = audioClip?.sourceLengthMs ?: audioPlayer.duration.takeIf { it > 0L && it != C.TIME_UNSET } ?: 0L
+                    val looping = audioTrackLooping.getOrNull(audioIndex) == true
+                    if (exo.isPlaying && localTimelineMs >= 0L &&
+                        (sourceLength <= 0L || localTimelineMs < sourceLength || looping)) {
+                        val sourceOffset = if (looping && sourceLength > 0L) localTimelineMs % sourceLength else localTimelineMs
+                        val target = (audioClip?.sourceInMs ?: 0L) + sourceOffset
+                        val baseGain = audioClip?.volume ?: audioTrackVolumes.getOrNull(audioIndex) ?: 1f
+                        val audioDurationMs = audioClip?.sourceOutMs ?: audioPlayer.duration.takeIf { it > 0L && it != C.TIME_UNSET } ?: 0L
+                        val fadeIn = audioClip?.fadeInMs ?: audioTrackFadeInMs.getOrNull(audioIndex) ?: 0L
+                        val fadeOut = audioClip?.fadeOutMs ?: audioTrackFadeOutMs.getOrNull(audioIndex) ?: 0L
                         var fadeGain = 1f
-                        if (fadeIn > 0L && localAudioMs < fadeIn) fadeGain *= (localAudioMs.toFloat() / fadeIn).coerceIn(0f, 1f)
-                        if (fadeOut > 0L && audioDurationMs > 0L && localAudioMs > audioDurationMs - fadeOut) {
-                            fadeGain *= ((audioDurationMs - localAudioMs).toFloat() / fadeOut).coerceIn(0f, 1f)
+                        if (fadeIn > 0L && sourceOffset < fadeIn) fadeGain *= (sourceOffset.toFloat() / fadeIn).coerceIn(0f, 1f)
+                        if (fadeOut > 0L && audioDurationMs > 0L && target > audioDurationMs - fadeOut) {
+                            fadeGain *= ((audioDurationMs - target).toFloat() / fadeOut).coerceIn(0f, 1f)
                         }
                         audioPlayer.volume = baseGain * fadeGain
                         if (!audioPlayer.isPlaying || kotlin.math.abs(audioPlayer.currentPosition - target) > 350L) {
@@ -1784,7 +1790,22 @@ class MainActivity : ComponentActivity() {
                 }
                 audioTrackUris.forEachIndexed { index, _ ->
                     Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp)) {
+                        val timelineAudio = editorProject.audioTracks.flatten().getOrNull(index)
+                        var draftAudioStart by remember(timelineAudio?.id, timelineAudio?.timelineStartMs) {
+                            mutableStateOf((timelineAudio?.timelineStartMs ?: 0L).toFloat())
+                        }
                         Text("♫  Audio track ${index + 1} · ${(audioTrackVolumes.getOrNull(index) ?: 1f).times(100).toInt()}%", color = Color(0xFF5CCB9F), fontSize = 10.sp)
+                        Text("Track start · ${timeText(draftAudioStart.toLong())}", color = Color(0xFF8993A1), fontSize = 9.sp)
+                        Slider(value = draftAudioStart, onValueChange = { draftAudioStart = it },
+                            onValueChangeFinished = {
+                                timelineAudio?.let { clip ->
+                                    rememberUndo()
+                                    editorProject = TimelineEngine.moveAudio(editorProject, clip.id, draftAudioStart.toLong())
+                                    projectHistory.commit(editorProject)
+                                    saveProject()
+                                }
+                            }, valueRange = 0f..total.toFloat(), modifier = Modifier.height(20.dp),
+                            enabled = timelineAudio != null)
                         var volumeUndoRecorded by remember(index) { mutableStateOf(false) }
                         Slider(value = audioTrackVolumes.getOrNull(index) ?: 1f, onValueChange = { value ->
                             if (!volumeUndoRecorded) { rememberUndo(); volumeUndoRecorded = true }
