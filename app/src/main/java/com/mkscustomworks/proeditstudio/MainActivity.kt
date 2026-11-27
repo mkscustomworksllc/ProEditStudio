@@ -125,6 +125,8 @@ class MainActivity : ComponentActivity() {
     private var exporting by mutableStateOf(false)
     private var exportProgress by mutableStateOf(0f)
     private var overlayText by mutableStateOf("")
+    private var overlayImageUri by mutableStateOf<String?>(null)
+    private var overlayBitmap: android.graphics.Bitmap? = null
     private var overlayTextSizeSp by mutableStateOf(28f)
     private var overlayTextColor by mutableIntStateOf(android.graphics.Color.WHITE)
     private var canvasRatio by mutableStateOf("Original")
@@ -202,12 +204,37 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun restoreOverlayImage(uri: String?) {
+        overlayImageUri = uri?.takeIf { it.isNotBlank() }
+        overlayBitmap = try {
+            overlayImageUri?.let { saved -> contentResolver.openInputStream(Uri.parse(saved))?.use { android.graphics.BitmapFactory.decodeStream(it) } }
+        } catch (_: Exception) { null }
+    }
+
+    private fun setOverlayImage(uri: Uri?) {
+        if (uri == null) return
+        try { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) { }
+        restoreOverlayImage(uri.toString())
+        applySelectedPreviewEffects()
+        saveProject()
+        status = if (overlayBitmap != null) "Image overlay added" else "Could not load image overlay"
+    }
+
     private fun videoEffectsFor(clip: EditClip): List<androidx.media3.common.Effect> {
         val effects = mutableListOf<androidx.media3.common.Effect>()
         if (clip.rotationDegrees != 0f || clip.scale != 1f) effects.add(androidx.media3.effect.ScaleAndRotateTransformation.Builder()
             .setRotationDegrees(clip.rotationDegrees).setScale(clip.scale, clip.scale).build())
         if (clip.brightness != 0f) effects.add(androidx.media3.effect.Brightness(clip.brightness.coerceIn(-1f, 1f)))
         if (clip.contrast != 0f) effects.add(androidx.media3.effect.Contrast(clip.contrast.coerceIn(-1f, 1f)))
+        overlayBitmap?.let { bitmap ->
+            val settings = androidx.media3.effect.StaticOverlaySettings.Builder()
+                .setScale(0.28f, 0.28f)
+                .setOverlayFrameAnchor(1f, -1f)
+                .setBackgroundFrameAnchor(0.82f, -0.82f)
+                .build()
+            val overlay = androidx.media3.effect.BitmapOverlay.createStaticBitmapOverlay(bitmap, settings)
+            effects.add(androidx.media3.effect.OverlayEffect(listOf(overlay)))
+        }
         return effects
     }
 
@@ -443,6 +470,7 @@ class MainActivity : ComponentActivity() {
             .put("audio_fade_out", JSONArray(audioTrackFadeOutMs).toString())
             .put("canvas_ratio", canvasRatio)
             .put("overlay_text", overlayText)
+            .put("overlay_image_uri", overlayImageUri)
             .put("text_size", overlayTextSizeSp)
             .put("text_color", overlayTextColor)
             .put("export_height", exportHeight)
@@ -467,6 +495,7 @@ class MainActivity : ComponentActivity() {
             .putString("audio_uri", audioTrackUris.firstOrNull())
             .putString("canvas_ratio", canvasRatio)
             .putString("overlay_text", overlayText)
+            .putString("overlay_image_uri", overlayImageUri)
             .putFloat("text_size", overlayTextSizeSp)
             .putInt("text_color", overlayTextColor)
             .putInt("export_height", exportHeight)
@@ -519,6 +548,7 @@ class MainActivity : ComponentActivity() {
         while (audioTrackFadeInMs.size < audioTrackUris.size) audioTrackFadeInMs.add(0L)
         while (audioTrackFadeOutMs.size < audioTrackUris.size) audioTrackFadeOutMs.add(0L)
         overlayText = preferences.getString("overlay_text", "") ?: ""
+        restoreOverlayImage(preferences.getString("overlay_image_uri", null))
         overlayTextSizeSp = preferences.getFloat("text_size", 28f).coerceIn(12f, 72f)
         overlayTextColor = preferences.getInt("text_color", android.graphics.Color.WHITE)
         canvasRatio = preferences.getString("canvas_ratio", "Original") ?: "Original"
@@ -582,6 +612,7 @@ class MainActivity : ComponentActivity() {
         while (audioTrackFadeOutMs.size < audioTrackUris.size) audioTrackFadeOutMs.add(0L)
         canvasRatio = snapshot.optString("canvas_ratio", "Original")
         overlayText = snapshot.optString("overlay_text", "")
+        restoreOverlayImage(snapshot.optString("overlay_image_uri", null))
         overlayTextSizeSp = snapshot.optDouble("text_size", 28.0).toFloat().coerceIn(12f, 72f)
         overlayTextColor = snapshot.optInt("text_color", android.graphics.Color.WHITE)
         exportHeight = snapshot.optInt("export_height", 1080).coerceIn(720, 1080)
@@ -612,6 +643,7 @@ class MainActivity : ComponentActivity() {
         audioTrackFadeInMs.clear()
         audioTrackFadeOutMs.clear()
         overlayText = ""
+        restoreOverlayImage(null)
         canvasRatio = "Original"
         exportHeight = 1080
         exportFps = 30
@@ -872,6 +904,7 @@ class MainActivity : ComponentActivity() {
         val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
             if (uris.isNotEmpty()) addVideos(uris)
         }
+        val overlayPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> setOverlayImage(uri) }
         val microphonePermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
             if (granted) startVoiceover() else status = "Microphone permission is required for voiceover"
         }
@@ -1145,7 +1178,7 @@ class MainActivity : ComponentActivity() {
             Column(Modifier.fillMaxWidth().background(Color(0xFF0D0F14)).padding(top = 8.dp)) {
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    listOf("Edit", "Audio", "Text", "Speed", "Adjust", "Canvas", "Export").forEach { tool ->
+                    listOf("Edit", "Audio", "Text", "Overlay", "Speed", "Adjust", "Canvas", "Export").forEach { tool ->
                         val active = activeTool == tool
                         Text(tool, color = if (active) Color(0xFF21D4A2) else Color(0xFFB5BBC5),
                             fontSize = 12.sp, fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
@@ -1199,6 +1232,10 @@ class MainActivity : ComponentActivity() {
                                 ToolAction(name, true) { overlayTextColor = color; saveProject() }
                             }
                         }
+                    }
+                    "Overlay" -> Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(8.dp), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                        ToolAction("＋ Add image", true) { overlayPicker.launch(arrayOf("image/*")) }
+                        ToolAction("Remove image", overlayImageUri != null) { restoreOverlayImage(null); applySelectedPreviewEffects(); saveProject(); status = "Image overlay removed" }
                     }
                     "Speed" -> Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
                         Text("Playback speed  ·  ${String.format(Locale.US, "%.2f", selected?.speed ?: 1f)}x", color = Color.White, fontSize = 12.sp)
