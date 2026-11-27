@@ -269,6 +269,38 @@ class TimelineEngineTest {
         assertTrue(frame.overlays.isEmpty())
     }
 
+    @Test fun slideTransitionMovesOutgoingAndIncomingLayersInOppositeDirections() {
+        val first = VideoClip(sourceUri = "content://video/slide-a", sourceDurationMs = 5_000L)
+        val second = VideoClip(sourceUri = "content://video/slide-b", sourceDurationMs = 5_000L, timelineStartMs = 5_000L)
+        val base = EditorProject(videoTracks = listOf(listOf(first, second)))
+        val transitioned = TimelineEngine.setTransition(base, first.id, TransitionKind.SLIDE, 500L)
+        val frame = TimelineRenderPlanner.at(transitioned, 4_750L)
+        val outgoing = frame.video.first { it.clip.id == first.id }
+        val incoming = frame.video.first { it.clip.id == second.id }
+        assertEquals(-0.75f, outgoing.transform.x, 0.001f)
+        assertEquals(0.75f, incoming.transform.x, 0.001f)
+    }
+
+    @Test fun zoomTransitionScalesBothSidesOfTheOverlap() {
+        val first = VideoClip(sourceUri = "content://video/zoom-a", sourceDurationMs = 5_000L)
+        val second = VideoClip(sourceUri = "content://video/zoom-b", sourceDurationMs = 5_000L, timelineStartMs = 5_000L)
+        val base = EditorProject(videoTracks = listOf(listOf(first, second)))
+        val transitioned = TimelineEngine.setTransition(base, first.id, TransitionKind.ZOOM, 500L)
+        val frame = TimelineRenderPlanner.at(transitioned, 4_750L)
+        assertEquals(0.86f, frame.video.first { it.clip.id == first.id }.transform.scaleX, 0.001f)
+        assertEquals(0.86f, frame.video.first { it.clip.id == second.id }.transform.scaleX, 0.001f)
+    }
+
+    @Test fun wipeTransitionUsesDirectionalScaleRevealProxy() {
+        val first = VideoClip(sourceUri = "content://video/wipe-a", sourceDurationMs = 5_000L)
+        val second = VideoClip(sourceUri = "content://video/wipe-b", sourceDurationMs = 5_000L, timelineStartMs = 5_000L)
+        val base = EditorProject(videoTracks = listOf(listOf(first, second)))
+        val transitioned = TimelineEngine.setTransition(base, first.id, TransitionKind.WIPE, 500L)
+        val frame = TimelineRenderPlanner.at(transitioned, 4_750L)
+        assertEquals(0.5f, frame.video.first { it.clip.id == first.id }.transform.scaleX, 0.001f)
+        assertEquals(0.5f, frame.video.first { it.clip.id == second.id }.transform.scaleX, 0.001f)
+    }
+
     @Test fun dissolveTransitionCreatesAndRemovesRealOverlap() {
         val first = VideoClip(sourceUri = "content://video/first", sourceDurationMs = 5_000L)
         val second = VideoClip(sourceUri = "content://video/second", sourceDurationMs = 4_000L, timelineStartMs = 5_000L)
