@@ -876,8 +876,11 @@ class MainActivity : ComponentActivity() {
                 gainBuilder.addFadeAt(fadeStartUs, fadeOutMs * 1_000L, androidx.media3.common.audio.DefaultGainProvider.FADE_OUT_LINEAR)
             }
             val channelMixer = androidx.media3.common.audio.ChannelMixingAudioProcessor().apply {
-                putChannelMixingMatrix(androidx.media3.common.audio.ChannelMixingMatrix(1, 2, floatArrayOf(1f, 1f)))
-                putChannelMixingMatrix(androidx.media3.common.audio.ChannelMixingMatrix(2, 2, floatArrayOf(1f, 0f, 0f, 1f)))
+                for (inputChannels in 1..6) {
+                    putChannelMixingMatrix(
+                        androidx.media3.common.audio.ChannelMixingMatrix.createForConstantPower(inputChannels, 2)
+                    )
+                }
             }
             val audioProcessors = listOf(
                 androidx.media3.common.audio.ToInt16PcmAudioProcessor(),
