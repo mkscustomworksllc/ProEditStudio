@@ -189,7 +189,10 @@ private fun TimelineVideoLayer(
         factory = { viewContext ->
             android.view.TextureView(viewContext).apply { layerPlayer.setVideoTextureView(this) }
         },
-        update = { layerPlayer.setVideoTextureView(it) },
+        // The player is attached once in the factory. Re-attaching the TextureView on every
+        // recomposition (the playhead updates frequently) can detach the decoder surface and
+        // cause PIP flicker or black frames.
+        update = { },
         modifier = modifier
     )
 }
