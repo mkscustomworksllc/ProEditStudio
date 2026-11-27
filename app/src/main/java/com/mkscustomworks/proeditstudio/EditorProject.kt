@@ -67,7 +67,7 @@ data class VideoClip(
     val reverse: Boolean = false,
     val transitionOut: TransitionKind = TransitionKind.NONE,
     val transitionDurationMs: Long = 500L
-) {
+)  : java.io.Serializable {
     val sourceLengthMs: Long get() = (sourceOutMs - sourceInMs).coerceAtLeast(0L)
 
     /** Speed-point timeMs values are source-time offsets from this clip's sourceInMs. */
@@ -78,12 +78,12 @@ data class VideoClip(
             ?: 1f
 
     val timelineLengthMs: Long
-        get() {
+        get()  : java.io.Serializable {
             if (sourceLengthMs <= 0L) return 0L
             val boundaries = speedPoints.map { it.timeMs }.filter { it > 0L && it < sourceLengthMs }.distinct().sorted()
             var sourceCursor = 0L
             var timelineDuration = 0.0
-            for (boundary in boundaries + sourceLengthMs) {
+            for (boundary in boundaries + sourceLengthMs)  : java.io.Serializable {
                 timelineDuration += (boundary - sourceCursor).coerceAtLeast(0L) / speedAtSourceOffset(sourceCursor).toDouble()
                 sourceCursor = boundary
             }
@@ -96,10 +96,10 @@ data class VideoClip(
         val boundaries = speedPoints.map { it.timeMs }.filter { it > 0L && it < sourceLengthMs }.distinct().sorted()
         var sourceCursor = 0L
         var timelineCursor = 0.0
-        for (boundary in boundaries + sourceLengthMs) {
+        for (boundary in boundaries + sourceLengthMs)  : java.io.Serializable {
             val speed = speedAtSourceOffset(sourceCursor).toDouble()
             val segmentTimeline = (boundary - sourceCursor).coerceAtLeast(0L) / speed
-            if (target.toDouble() <= timelineCursor + segmentTimeline) {
+            if (target.toDouble() <= timelineCursor + segmentTimeline)  : java.io.Serializable {
                 return (sourceCursor + ((target - timelineCursor).coerceAtLeast(0.0) * speed).toLong())
                     .coerceIn(sourceCursor, boundary)
             }
@@ -136,7 +136,7 @@ data class AudioClip(
     val fadeInMs: Long = 0L,
     val fadeOutMs: Long = 0L,
     val volumeKeyframes: List<Keyframe<Float>> = emptyList()
-) {
+)  : java.io.Serializable {
     val sourceLengthMs: Long get() = (sourceOutMs - sourceInMs).coerceAtLeast(0L)
     val timelineEndMs: Long get() = timelineStartMs + sourceLengthMs
 }
@@ -190,7 +190,7 @@ data class EditorProject(
     val markers: List<TimelineMarker> = emptyList(),
     val exportSettings: ExportSettings = ExportSettings(),
     val playheadMs: Long = 0L
-) {
+)  : java.io.Serializable {
     val durationMs: Long
         get() = maxOf(
             videoTracks.flatten().maxOfOrNull { it.timelineEndMs } ?: 0L,
