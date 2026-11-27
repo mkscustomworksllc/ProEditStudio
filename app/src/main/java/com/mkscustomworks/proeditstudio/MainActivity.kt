@@ -96,7 +96,8 @@ private data class EditClip(
     val outMs: Long = durationMs,
     val id: Long = System.nanoTime(),
     val speed: Float = 1f,
-    val isImage: Boolean = false
+    val isImage: Boolean = false,
+    val rotationDegrees: Float = 0f
 ) {
     val lengthMs: Long get() = ((outMs - inMs).coerceAtLeast(0L) / speed.coerceIn(0.25f, 4f)).toLong()
 }
@@ -194,6 +195,8 @@ class MainActivity : ComponentActivity() {
         val target = index.coerceIn(0, items.lastIndex)
         p.setMediaItems(items, target, localPositionMs.coerceAtLeast(0L))
         p.prepare()
+        p.setVideoEffects(listOf(androidx.media3.effect.ScaleAndRotateTransformation.Builder()
+            .setRotationDegrees(clipState[target].rotationDegrees).build()))
         if (autoPlay) p.play() else p.pause()
     }
 
@@ -235,6 +238,17 @@ class MainActivity : ComponentActivity() {
         rebuildPlaylist(selectedClip, 0L)
         saveProject()
         status = "Clip split at ${timeText(splitAt)}"
+    }
+
+    private fun setSelectedRotation(degrees: Float) {
+        if (selectedClip !in clipState.indices) return
+        val rotation = ((degrees % 360f) + 360f) % 360f
+        if (clipState[selectedClip].rotationDegrees == rotation) return
+        rememberUndo()
+        clipState[selectedClip] = clipState[selectedClip].copy(rotationDegrees = rotation)
+        player?.setVideoEffects(listOf(androidx.media3.effect.ScaleAndRotateTransformation.Builder().setRotationDegrees(rotation).build()))
+        saveProject()
+        status = "Clip rotation set to ${rotation.toInt()}°"
     }
 
     private fun setSelectedSpeed(speed: Float) {
@@ -323,7 +337,7 @@ class MainActivity : ComponentActivity() {
         val json = JSONArray()
         clipState.forEach { clip ->
             json.put(JSONObject().put("uri", clip.uri).put("duration", clip.durationMs)
-                .put("in", clip.inMs).put("out", clip.outMs).put("speed", clip.speed).put("id", clip.id).put("image", clip.isImage))
+                .put("in", clip.inMs).put("out", clip.outMs).put("speed", clip.speed).put("id", clip.id).put("image", clip.isImage).put("rotation", clip.rotationDegrees))
         }
         getSharedPreferences("proeditstudio_project", MODE_PRIVATE).edit()
             .putString("clips", json.toString())
@@ -359,7 +373,7 @@ class MainActivity : ComponentActivity() {
             for (i in 0 until json.length()) {
                 val item = json.getJSONObject(i)
                 val uri = item.getString("uri")
-                clipState.add(EditClip(uri, item.getLong("duration"), item.getLong("in"), item.getLong("out"), item.optLong("id", System.nanoTime()), item.optDouble("speed", 1.0).toFloat().coerceIn(0.25f, 4f), item.optBoolean("image", false)))
+                clipState.add(EditClip(uri, item.getLong("duration"), item.getLong("in"), item.getLong("out"), item.optLong("id", System.nanoTime()), item.optDouble("speed", 1.0).toFloat().coerceIn(0.25f, 4f), item.optBoolean("image", false), item.optDouble("rotation", 0.0).toFloat()))
             }
             status = if (clipState.isEmpty()) "Import videos to start a project" else "Project restored · ${clipState.size} clips"
         } catch (_: Exception) {
@@ -399,6 +413,8 @@ class MainActivity : ComponentActivity() {
                 override fun getNextSpeedChangeTimeUs(timeUs: Long): Long = C.TIME_UNSET
             })
             val videoEffects = mutableListOf<androidx.media3.common.Effect>()
+            if (clip.rotationDegrees != 0f) videoEffects.add(androidx.media3.effect.ScaleAndRotateTransformation.Builder()
+                .setRotationDegrees(clip.rotationDegrees).build())
             // Normalize large source videos before encoding. Qualcomm mobile encoders commonly
             // reject 8K HEVC configurations; a 1080-line output keeps exports broadly compatible.
             videoEffects.add(androidx.media3.effect.Presentation.createForHeight(exportHeight))
@@ -785,8 +801,15 @@ class MainActivity : ComponentActivity() {
                         }
                         Text("Speed applies to the selected clip in preview and export. Audio pitch is not yet pitch-corrected.", color = Color(0xFF8993A1), fontSize = 10.sp)
                     }
-                    "Adjust" -> Text("Color adjustment controls are not connected yet", color = Color(0xFF9BA3AF), fontSize = 11.sp,
-                        modifier = Modifier.padding(14.dp))
+                    "Adjust" -> Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
+                        Text("Rotation · ${selected?.rotationDegrees?.toInt() ?: 0}°", color = Color.White, fontSize = 12.sp)
+                        Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                            listOf(0f, 90f, 180f, 270f).forEach { degrees ->
+                                ToolAction("${degrees.toInt()}°", selected != null) { setSelectedRotation(degrees) }
+                            }
+                        }
+                        Text("Rotation is applied to the selected clip in preview and export. Color grading controls are still being developed.", color = Color(0xFF8993A1), fontSize = 10.sp)
+                    }
                     "Export" -> Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
                         Text("Export resolution · ${exportHeight}p", color = Color.White, fontSize = 12.sp)
                         Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
