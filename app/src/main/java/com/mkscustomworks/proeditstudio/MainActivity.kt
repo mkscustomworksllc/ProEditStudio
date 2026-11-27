@@ -465,7 +465,7 @@ class MainActivity : ComponentActivity() {
         if (savedVolumes != null) {
             try {
                 val values = JSONArray(savedVolumes)
-                for (i in 0 until values.length()) audioTrackVolumes.add(values.optDouble(i, 1.0).toFloat().coerceIn(0f, 2f))
+                for (i in 0 until values.length()) audioTrackVolumes.add(values.optDouble(i, 1.0).toFloat().coerceIn(0f, 1f))
             } catch (_: Exception) { audioTrackVolumes.clear() }
         }
         while (audioTrackVolumes.size < audioTrackUris.size) audioTrackVolumes.add(1f)
@@ -520,7 +520,7 @@ class MainActivity : ComponentActivity() {
         for (i in 0 until uris.length()) audioTrackUris.add(uris.optString(i))
         audioTrackVolumes.clear()
         val volumes = JSONArray(snapshot.optString("audio_volumes", "[]"))
-        for (i in 0 until volumes.length()) audioTrackVolumes.add(volumes.optDouble(i, 1.0).toFloat().coerceIn(0f, 2f))
+        for (i in 0 until volumes.length()) audioTrackVolumes.add(volumes.optDouble(i, 1.0).toFloat().coerceIn(0f, 1f))
         while (audioTrackVolumes.size < audioTrackUris.size) audioTrackVolumes.add(1f)
         canvasRatio = snapshot.optString("canvas_ratio", "Original")
         overlayText = snapshot.optString("overlay_text", "")
@@ -654,10 +654,8 @@ class MainActivity : ComponentActivity() {
         val sequences = mutableListOf(videoSequence)
         audioTrackUris.forEachIndexed { trackIndex, trackUri ->
             val gain = audioTrackVolumes.getOrNull(trackIndex) ?: 1f
-            val audioProcessor = androidx.media3.common.audio.ChannelMixingAudioProcessor().apply {
-                putChannelMixingMatrix(androidx.media3.common.audio.ChannelMixingMatrix(1, 1, floatArrayOf(gain)))
-                putChannelMixingMatrix(androidx.media3.common.audio.ChannelMixingMatrix(2, 2, floatArrayOf(gain, 0f, 0f, gain)))
-            }
+            val gainProvider = androidx.media3.common.audio.DefaultGainProvider.Builder(gain.coerceIn(0f, 1f)).build()
+            val audioProcessor = androidx.media3.common.audio.GainProcessor(gainProvider)
             val audioItem = EditedMediaItem.Builder(MediaItem.fromUri(Uri.parse(trackUri)))
                 .setRemoveVideo(true)
                 .setEffects(androidx.media3.transformer.Effects(listOf(audioProcessor), emptyList()))
@@ -995,7 +993,7 @@ class MainActivity : ComponentActivity() {
                             if (index in audioTrackVolumes.indices) audioTrackVolumes[index] = value
                             audioPlayers.getOrNull(index)?.volume = value
                             saveProject()
-                        }, valueRange = 0f..2f, modifier = Modifier.height(22.dp))
+                        }, valueRange = 0f..1f, modifier = Modifier.height(22.dp))
                     }
                 }
             }
