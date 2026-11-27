@@ -478,12 +478,22 @@ class MainActivity : Activity() {
         // Wide transparent drag target with a thin red center line. The timeline itself remains horizontally scrollable.
         timelinePlayhead = FrameLayout(this).apply {
             setBackgroundColor(Color.TRANSPARENT)
-            elevation = dp(12).toFloat()
+            elevation = dp(16).toFloat()
             isClickable = true
-            addView(View(this@MainActivity).apply { setBackgroundColor(Color.rgb(255, 65, 75)) },
-                FrameLayout.LayoutParams(dp(2), dp(98), Gravity.TOP or Gravity.CENTER_HORIZONTAL))
+            // Wide hit target: users can reliably grab the playhead without hitting a 2dp line.
+            addView(View(this@MainActivity).apply {
+                setBackgroundColor(Color.rgb(255, 65, 75))
+                elevation = dp(2).toFloat()
+            }, FrameLayout.LayoutParams(dp(3), dp(98), Gravity.TOP or Gravity.CENTER_HORIZONTAL))
+            addView(View(this@MainActivity).apply {
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = dp(5).toFloat()
+                    setColor(Color.rgb(255, 65, 75))
+                }
+            }, FrameLayout.LayoutParams(dp(18), dp(7), Gravity.TOP or Gravity.CENTER_HORIZONTAL))
         }
-        timelineViewport.addView(timelinePlayhead, FrameLayout.LayoutParams(dp(32), dp(98), Gravity.TOP or Gravity.LEFT))
+        timelineViewport.addView(timelinePlayhead, FrameLayout.LayoutParams(dp(56), dp(108), Gravity.TOP or Gravity.LEFT))
         timelinePlayhead.setOnTouchListener { handle, event ->
             val p = player
             if (p == null || durationMs <= 0L || timelineContent.width <= 0) return@setOnTouchListener true
@@ -500,7 +510,7 @@ class MainActivity : Activity() {
                     timelineViewport.getLocationOnScreen(screen)
                     val viewportX = (event.rawX - screen[0]).coerceIn(0f, timelineViewport.width.toFloat())
                     val contentX = (viewportX + timelineScroll.scrollX).coerceIn(0f, timelineContent.width.toFloat())
-                    val target = (durationMs * (contentX / timelineContent.width)).toLong().coerceIn(0L, durationMs)
+                    val target = timelinePositionForX(contentX)
                     seekProjectPosition(p, target)
                     updateTimelinePlayhead(target, false)
                     if (event.actionMasked == android.view.MotionEvent.ACTION_UP) {
@@ -642,17 +652,54 @@ class MainActivity : Activity() {
         refreshClipList()
     }
 
+    private fun timelineXForPosition(positionMs: Long): Float {
+        if (!::timelineContent.isInitialized || timelineContent.childCount == 0) return 0f
+        var elapsed = 0L
+        for (i in clipUris.indices) {
+            val child = (0 until timelineContent.childCount)
+                .map { timelineContent.getChildAt(it) }
+                .firstOrNull { (it.tag as? Int) == i } ?: continue
+            val length = ((clipEndMs.getOrNull(i) ?: clipSourceDurationMs.getOrNull(i) ?: 0L) -
+                (clipStartMs.getOrNull(i) ?: 0L)).coerceAtLeast(1L)
+            if (positionMs <= elapsed + length || i == clipUris.lastIndex) {
+                val fraction = ((positionMs - elapsed).toFloat() / length.toFloat()).coerceIn(0f, 1f)
+                return child.left + child.width * fraction
+            }
+            elapsed += length
+        }
+        return timelineContent.width.toFloat()
+    }
+
+    private fun timelinePositionForX(contentX: Float): Long {
+        if (!::timelineContent.isInitialized || timelineContent.childCount == 0) return 0L
+        var elapsed = 0L
+        for (i in clipUris.indices) {
+            val child = (0 until timelineContent.childCount)
+                .map { timelineContent.getChildAt(it) }
+                .firstOrNull { (it.tag as? Int) == i } ?: continue
+            val length = ((clipEndMs.getOrNull(i) ?: clipSourceDurationMs.getOrNull(i) ?: 0L) -
+                (clipStartMs.getOrNull(i) ?: 0L)).coerceAtLeast(1L)
+            val left = child.left.toFloat()
+            val right = child.right.toFloat()
+            if (contentX <= right || i == clipUris.lastIndex) {
+                val fraction = ((contentX - left) / (right - left).coerceAtLeast(1f)).coerceIn(0f, 1f)
+                return elapsed + (length * fraction).toLong()
+            }
+            elapsed += length
+        }
+        return durationMs
+    }
+
     private fun updateTimelinePlayhead(positionMs: Long, playing: Boolean) {
         if (!::timelineViewport.isInitialized || !::timelineContent.isInitialized ||
             timelineContent.width <= 0 || timelineViewport.width <= 0 || durationMs <= 0L) return
-        val absoluteX = (timelineContent.width * (positionMs.toDouble() / durationMs))
-            .toInt().coerceIn(0, timelineContent.width)
+        val absoluteX = timelineXForPosition(positionMs).toInt().coerceIn(0, timelineContent.width)
         val desiredScroll = (absoluteX - timelineViewport.width / 2).coerceAtLeast(0)
             .coerceAtMost((timelineContent.width - timelineViewport.width).coerceAtLeast(0))
-        if (playing && kotlin.math.abs(timelineScroll.scrollX - desiredScroll) > dp(2)) {
+        if (playing && kotlin.math.abs(timelineScroll.scrollX - desiredScroll) > dp(3)) {
             timelineScroll.scrollTo(desiredScroll, 0)
         }
-        val visibleX = absoluteX - timelineScroll.scrollX - dp(16)
+        val visibleX = absoluteX - timelineScroll.scrollX - dp(28)
         timelinePlayhead.translationX = visibleX.toFloat()
         timelinePlayhead.visibility = View.VISIBLE
     }
@@ -766,7 +813,16 @@ class MainActivity : Activity() {
                 row.addView(makeButton("Set IN at playhead") { setTrimStart() }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
                 row.addView(makeButton("Set OUT at playhead") { setTrimEnd() }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
                 toolPanel.addView(row)
-                toolPanel.addView(makeButton("Reset full clip") { trimStartMs = 0L; trimEndMs = durationMs; syncTrimControls() })
+                toolPanel.addView(makeButton("Reset full clip") {
+                    if (selectedClipIndex in clipUris.indices) {
+                        clipStartMs[selectedClipIndex] = 0L
+                        clipEndMs[selectedClipIndex] = clipSourceDurationMs[selectedClipIndex].takeIf { it > 0L } ?: -1L
+                        trimStartMs = 0L
+                        trimEndMs = clipEndMs[selectedClipIndex]
+                        commitEdit()
+                        rebuildPlaylist()
+                    }
+                })
             }
             "Split" -> {
                 toolPanel.addView(makeText("Split the selected clip at the current playhead. Both pieces remain independently editable.", 12f, Color.LTGRAY))
@@ -955,25 +1011,39 @@ class MainActivity : Activity() {
 
     private fun splitSelectedClip() {
         val i = selectedClipIndex
-        if (i !in clipUris.indices) return
-        val splitAt = clipStartMs[i] + (player?.currentPosition ?: 0L)
-        val end = clipEndMs[i]
-        if (splitAt <= clipStartMs[i] + 250L || end <= 0L || splitAt >= end - 250L) {
-            Toast.makeText(this, "Move the playhead inside the selected clip before splitting.", Toast.LENGTH_LONG).show()
+        val exo = player
+        if (i !in clipUris.indices || exo == null) return
+        if (exo.playbackState != Player.STATE_READY || exo.currentMediaItemIndex != i) {
+            Toast.makeText(this, "Select the clip, position the playhead inside it, and wait for its preview to load.", Toast.LENGTH_LONG).show()
             return
         }
-        if (player?.playbackState != Player.STATE_READY) {
-            Toast.makeText(this, "Wait until the selected clip is ready to preview, then move the playhead and split.", Toast.LENGTH_LONG).show()
+        // ExoPlayer reports position relative to the trimmed media item. Convert it back to
+        // the original source time so both new pieces retain the correct source in/out points.
+        val start = clipStartMs[i]
+        val sourceDuration = clipSourceDurationMs.getOrNull(i)?.takeIf { it > 0L } ?: -1L
+        val end = clipEndMs[i].takeIf { it > 0L } ?: sourceDuration
+        if (end <= start) {
+            Toast.makeText(this, "The clip duration is not ready yet. Wait for the project to finish loading.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val splitAt = (start + exo.currentPosition).coerceIn(start, end)
+        if (splitAt <= start + 100L || splitAt >= end - 100L) {
+            Toast.makeText(this, "Place the playhead inside the clip, away from its edges, then split.", Toast.LENGTH_LONG).show()
             return
         }
         val uri = clipUris[i]
-        val sourceDuration = clipSourceDurationMs[i]
+        val leftDuration = splitAt - start
+        val rightDuration = end - splitAt
+        if (leftDuration < 100L || rightDuration < 100L) return
         clipEndMs[i] = splitAt
-        clipUris.add(i + 1, uri); clipStartMs.add(i + 1, splitAt)
-        clipEndMs.add(i + 1, end); clipSourceDurationMs.add(i + 1, sourceDuration)
+        clipUris.add(i + 1, uri)
+        clipStartMs.add(i + 1, splitAt)
+        clipEndMs.add(i + 1, end)
+        clipSourceDurationMs.add(i + 1, sourceDuration)
         selectedClipIndex = i + 1
-        commitEdit(); rebuildPlaylist()
-        Toast.makeText(this, "Clip split into two independently editable pieces.", Toast.LENGTH_SHORT).show()
+        commitEdit()
+        rebuildPlaylist()
+        Toast.makeText(this, "Split created two separate timeline clips.", Toast.LENGTH_SHORT).show()
     }
 
     private fun deleteSelectedClip() {
