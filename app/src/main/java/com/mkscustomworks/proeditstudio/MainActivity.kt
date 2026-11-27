@@ -391,6 +391,17 @@ class MainActivity : ComponentActivity() {
 
     private fun restoreProject() {
         val preferences = getSharedPreferences("proeditstudio_project", MODE_PRIVATE)
+        val activeId = preferences.getString("active_project_id", null)
+        if (!activeId.isNullOrBlank()) {
+            val projects = JSONArray(preferences.getString("projects", "[]") ?: "[]")
+            for (i in 0 until projects.length()) {
+                val snapshot = projects.optJSONObject(i) ?: continue
+                if (snapshot.optString("id") == activeId) {
+                    restoreProjectSnapshot(snapshot)
+                    return
+                }
+            }
+        }
         audioTrackUris.clear()
         val savedAudio = preferences.getString("audio_uris", null)
         if (savedAudio != null) {
