@@ -69,6 +69,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.MediaItem
+import androidx.media3.common.C
+import androidx.media3.common.audio.SpeedProvider
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
@@ -93,7 +95,8 @@ private data class EditClip(
     val outMs: Long = durationMs,
     val id: Long = System.nanoTime()
 ) {
-    val lengthMs: Long get() = (outMs - inMs).coerceAtLeast(0L)
+    val speed: Float = 1f,
+    val lengthMs: Long get() = ((outMs - inMs).coerceAtLeast(0L) / speed.coerceIn(0.25f, 4f)).toLong()
 }
 
 class MainActivity : ComponentActivity() {
@@ -189,7 +192,7 @@ class MainActivity : ComponentActivity() {
             val length = clipState[i].lengthMs
             if (remaining <= length || i == clipState.lastIndex) {
                 targetIndex = i
-                localPosition = remaining.coerceIn(0L, length)
+                localPosition = (remaining.coerceIn(0L, length) * clipState[i].speed).toLong()
                 break
             }
             remaining -= length
@@ -218,6 +221,18 @@ class MainActivity : ComponentActivity() {
         rebuildPlaylist(selectedClip, 0L)
         saveProject()
         status = "Clip split at ${timeText(splitAt)}"
+    }
+
+    private fun setSelectedSpeed(speed: Float) {
+        if (selectedClip !in clipState.indices) return
+        val nextSpeed = speed.coerceIn(0.25f, 4f)
+        if (clipState[selectedClip].speed == nextSpeed) return
+        rememberUndo()
+        clipState[selectedClip] = clipState[selectedClip].copy(speed = nextSpeed)
+        rebuildPlaylist(selectedClip, 0L)
+        player?.setPlaybackSpeed(nextSpeed)
+        saveProject()
+        status = "Clip speed set to ${String.format(Locale.US, "%.2f", nextSpeed)}x"
     }
 
     private fun trimSelected(newIn: Long? = null, newOut: Long? = null) {
@@ -294,7 +309,7 @@ class MainActivity : ComponentActivity() {
         val json = JSONArray()
         clipState.forEach { clip ->
             json.put(JSONObject().put("uri", clip.uri).put("duration", clip.durationMs)
-                .put("in", clip.inMs).put("out", clip.outMs).put("id", clip.id))
+                .put("in", clip.inMs).put("out", clip.outMs).put("speed", clip.speed).put("id", clip.id))
         }
         getSharedPreferences("proeditstudio_project", MODE_PRIVATE).edit()
             .putString("clips", json.toString())
@@ -311,7 +326,7 @@ class MainActivity : ComponentActivity() {
             for (i in 0 until json.length()) {
                 val item = json.getJSONObject(i)
                 val uri = item.getString("uri")
-                clipState.add(EditClip(uri, item.getLong("duration"), item.getLong("in"), item.getLong("out"), item.optLong("id", System.nanoTime())))
+                clipState.add(EditClip(uri, item.getLong("duration"), item.getLong("in"), item.getLong("out"), item.optLong("id", System.nanoTime()), item.optDouble("speed", 1.0).toFloat().coerceIn(0.25f, 4f)))
             }
             status = if (clipState.isEmpty()) "Import videos to start a project" else "Project restored · ${clipState.size} clips"
         } catch (_: Exception) {
@@ -331,7 +346,10 @@ class MainActivity : ComponentActivity() {
         val edited = clipState.map { clip ->
             val clipping = MediaItem.ClippingConfiguration.Builder().setStartPositionMs(clip.inMs).setEndPositionMs(clip.outMs).build()
             val item = MediaItem.Builder().setUri(Uri.parse(clip.uri)).setClippingConfiguration(clipping).build()
-            val builder = EditedMediaItem.Builder(item)
+            val builder = EditedMediaItem.Builder(item).setSpeed(object : SpeedProvider {
+                override fun getSpeed(presentationTimeUs: Long): Float = clip.speed
+                override fun getNextSpeedChangeTimeUs(timeUs: Long): Long = C.TIME_UNSET
+            })
             val videoEffects = mutableListOf<androidx.media3.common.Effect>()
             // Normalize large source videos before encoding. Qualcomm mobile encoders commonly
             // reject 8K HEVC configurations; a 1080-line output keeps exports broadly compatible.
@@ -456,12 +474,13 @@ class MainActivity : ComponentActivity() {
                 val index = exo.currentMediaItemIndex
                 playhead = if (index in clipState.indices) {
                     if (selectedClip != index) selectedClip = index
-                    clipState.take(index).sumOf { it.lengthMs } + exo.currentPosition
+                    clipState.take(index).sumOf { it.lengthMs } + (exo.currentPosition / clipState[index].speed).toLong()
                 } else 0L
                 delay(100L)
             }
         }
         val selected = clipState.getOrNull(selectedClip)
+        LaunchedEffect(selected?.id, selected?.speed) { exo.setPlaybackSpeed(selected?.speed ?: 1f) }
         val total = clipState.sumOf { it.lengthMs }.coerceAtLeast(1L)
         var activeTool by remember { mutableStateOf("Edit") }
         var draftIn by remember(selected?.id, selected?.inMs) { mutableLongStateOf(selected?.inMs ?: 0L) }
@@ -594,14 +613,26 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 when (activeTool) {
-                    "Edit" -> Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                        ToolAction("Split", selected != null) { splitAtPlayhead() }
-                        ToolAction("Duplicate", selected != null) { duplicateSelected() }
-                        ToolAction("Delete", selected != null) { deleteSelected() }
-                        ToolAction("Move ‹", selectedClip > 0) { moveSelected(-1) }
-                        ToolAction("Move ›", selectedClip < clipState.lastIndex) { moveSelected(1) }
-                        ToolAction("Trim reset", selected != null) { selected?.let { trimSelected(0L, it.durationMs) } }
+                    "Edit" -> Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 5.dp)) {
+                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                            ToolAction("Split", selected != null) { splitAtPlayhead() }
+                            ToolAction("Duplicate", selected != null) { duplicateSelected() }
+                            ToolAction("Delete", selected != null) { deleteSelected() }
+                            ToolAction("Move ‹", selectedClip > 0) { moveSelected(-1) }
+                            ToolAction("Move ›", selectedClip < clipState.lastIndex) { moveSelected(1) }
+                            ToolAction("Trim reset", selected != null) { selected?.let { trimSelected(0L, it.durationMs) } }
+                        }
+                        if (selected != null) {
+                            Text("Trim start  ·  ${timeText(draftIn)}", color = Color(0xFFB8C1CC), fontSize = 10.sp)
+                            Slider(value = draftIn.toFloat(), onValueChange = { draftIn = it.toLong().coerceIn(0L, (draftOut - 100L).coerceAtLeast(0L)) }, valueRange = 0f..selected.durationMs.toFloat())
+                            Text("Trim end  ·  ${timeText(draftOut)}", color = Color(0xFFB8C1CC), fontSize = 10.sp)
+                            Slider(value = draftOut.toFloat(), onValueChange = { draftOut = it.toLong().coerceIn(draftIn + 100L, selected.durationMs) }, valueRange = 100f..selected.durationMs.toFloat())
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                ToolAction("Apply trim", true) { trimSelected(draftIn, draftOut) }
+                                ToolAction("Set start here", true) { val p = exo.currentPosition; draftIn = (selected.inMs + p).coerceIn(0L, draftOut - 100L) }
+                                ToolAction("Set end here", true) { val p = exo.currentPosition; draftOut = (selected.inMs + p).coerceIn(draftIn + 100L, selected.durationMs) }
+                            }
+                        }
                     }
                     "Audio" -> Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(8.dp),
                         horizontalArrangement = Arrangement.spacedBy(7.dp)) {
@@ -611,8 +642,15 @@ class MainActivity : ComponentActivity() {
                     "Text" -> OutlinedTextField(value = overlayText, onValueChange = { overlayText = it },
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp), label = { Text("Text overlay (included in export)") },
                         singleLine = true, shape = RoundedCornerShape(9.dp))
-                    "Speed" -> Text("Speed controls are not connected yet", color = Color(0xFF9BA3AF), fontSize = 11.sp,
-                        modifier = Modifier.padding(14.dp))
+                    "Speed" -> Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
+                        Text("Playback speed  ·  ${String.format(Locale.US, "%.2f", selected?.speed ?: 1f)}x", color = Color.White, fontSize = 12.sp)
+                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                            listOf(0.25f, 0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f, 3f, 4f).forEach { rate ->
+                                ToolAction("${rate}x", selected != null) { setSelectedSpeed(rate) }
+                            }
+                        }
+                        Text("Speed applies to the selected clip in preview and export. Audio pitch is not yet pitch-corrected.", color = Color(0xFF8993A1), fontSize = 10.sp)
+                    }
                     "Adjust" -> Text("Color adjustment controls are not connected yet", color = Color(0xFF9BA3AF), fontSize = 11.sp,
                         modifier = Modifier.padding(14.dp))
                     "Canvas" -> Text("Aspect ratio controls are not connected yet", color = Color(0xFF9BA3AF), fontSize = 11.sp,
