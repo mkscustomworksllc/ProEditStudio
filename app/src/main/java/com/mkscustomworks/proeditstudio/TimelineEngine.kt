@@ -428,6 +428,18 @@ object TimelineEngine {
         return project.changed(textLayers = layers)
     }
 
+    fun setOverlayOpacityKeyframe(project: EditorProject, layerId: String, timeMs: Long, opacity: Float): EditorProject {
+        if (project.overlayLayers.none { it.id == layerId }) return project
+        val layers = project.overlayLayers.map { layer ->
+            if (layer.id != layerId) layer else {
+                val frame = Keyframe(timeMs.coerceIn(0L, layer.durationMs), opacity.coerceIn(0f, 1f))
+                layer.copy(opacityKeyframes = (layer.opacityKeyframes.filterNot { it.timeMs == frame.timeMs } + frame)
+                    .sortedBy { it.timeMs })
+            }
+        }
+        return project.changed(overlayLayers = layers)
+    }
+
     fun moveText(project: EditorProject, layerId: String, startMs: Long, durationMs: Long? = null): EditorProject {
         if (project.textLayers.none { it.id == layerId }) return project
         return project.changed(textLayers = project.textLayers.map { layer ->
