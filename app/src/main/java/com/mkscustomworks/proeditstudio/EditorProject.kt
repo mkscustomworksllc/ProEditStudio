@@ -69,7 +69,58 @@ data class VideoClip(
     val transitionDurationMs: Long = 500L
 ) {
     val sourceLengthMs: Long get() = (sourceOutMs - sourceInMs).coerceAtLeast(0L)
-    val timelineEndMs: Long get() = timelineStartMs + sourceLengthMs
+
+    /** Speed-point timeMs values are source-time offsets from this clip's sourceInMs. */
+    private fun speedAtSourceOffset(offsetMs: Long): Float =
+        speedPoints.filter { it.timeMs <= offsetMs }.maxByOrNull { it.timeMs }?.multiplier
+            ?.coerceIn(0.1f, 8f)
+            ?: speedPoints.minByOrNull { it.timeMs }?.multiplier?.coerceIn(0.1f, 8f)
+            ?: 1f
+
+    val timelineLengthMs: Long
+        get() {
+            if (sourceLengthMs <= 0L) return 0L
+            val boundaries = speedPoints.map { it.timeMs }.filter { it > 0L && it < sourceLengthMs }.distinct().sorted()
+            var sourceCursor = 0L
+            var timelineDuration = 0.0
+            for (boundary in boundaries + sourceLengthMs) {
+                timelineDuration += (boundary - sourceCursor).coerceAtLeast(0L) / speedAtSourceOffset(sourceCursor).toDouble()
+                sourceCursor = boundary
+            }
+            return timelineDuration.toLong().coerceAtLeast(1L)
+        }
+
+    /** Converts a clip-local timeline offset into a clip-local source offset. */
+    fun sourceOffsetForTimelineOffset(timelineOffsetMs: Long): Long {
+        val target = timelineOffsetMs.coerceIn(0L, timelineLengthMs)
+        val boundaries = speedPoints.map { it.timeMs }.filter { it > 0L && it < sourceLengthMs }.distinct().sorted()
+        var sourceCursor = 0L
+        var timelineCursor = 0.0
+        for (boundary in boundaries + sourceLengthMs) {
+            val speed = speedAtSourceOffset(sourceCursor).toDouble()
+            val segmentTimeline = (boundary - sourceCursor).coerceAtLeast(0L) / speed
+            if (target.toDouble() <= timelineCursor + segmentTimeline) {
+                return (sourceCursor + ((target - timelineCursor).coerceAtLeast(0.0) * speed).toLong())
+                    .coerceIn(sourceCursor, boundary)
+            }
+            timelineCursor += segmentTimeline
+            sourceCursor = boundary
+        }
+        return sourceLengthMs
+    }
+
+    fun splitSpeedPoints(sourceOffsetMs: Long): Pair<List<SpeedPoint>, List<SpeedPoint>> {
+        val split = sourceOffsetMs.coerceIn(0L, sourceLengthMs)
+        val activeSpeed = speedAtSourceOffset(split)
+        val left = (speedPoints.filter { it.timeMs < split } + SpeedPoint(split, activeSpeed))
+            .distinctBy { it.timeMs }.sortedBy { it.timeMs }
+        val right = (listOf(SpeedPoint(0L, activeSpeed)) + speedPoints.filter { it.timeMs > split }
+            .map { SpeedPoint(it.timeMs - split, it.multiplier) })
+            .distinctBy { it.timeMs }.sortedBy { it.timeMs }
+        return left to right
+    }
+
+    val timelineEndMs: Long get() = timelineStartMs + timelineLengthMs
 }
 
 data class AudioClip(
