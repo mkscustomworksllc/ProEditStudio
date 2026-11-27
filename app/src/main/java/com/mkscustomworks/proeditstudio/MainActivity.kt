@@ -95,7 +95,8 @@ private data class EditClip(
     val inMs: Long = 0L,
     val outMs: Long = durationMs,
     val id: Long = System.nanoTime(),
-    val speed: Float = 1f
+    val speed: Float = 1f,
+    val isImage: Boolean = false
 ) {
     val lengthMs: Long get() = ((outMs - inMs).coerceAtLeast(0L) / speed.coerceIn(0.25f, 4f)).toLong()
 }
@@ -157,8 +158,9 @@ class MainActivity : ComponentActivity() {
         rememberUndo()
         fresh.forEach { uri ->
             try { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) { }
-            val duration = durationOf(uri)
-            clipState.add(EditClip(uri.toString(), duration))
+            val isImage = contentResolver.getType(uri)?.startsWith("image/") == true
+            val duration = if (isImage) 5_000L else durationOf(uri)
+            clipState.add(EditClip(uri.toString(), duration, isImage = isImage))
         }
         if (clipState.isNotEmpty()) {
             selectedClip = (clipState.size - fresh.size).coerceAtLeast(0)
@@ -175,11 +177,17 @@ class MainActivity : ComponentActivity() {
             return
         }
         val items = clipState.map { clip ->
-            val clipping = MediaItem.ClippingConfiguration.Builder()
-                .setStartPositionMs(clip.inMs)
-                .setEndPositionMs(clip.outMs)
-                .build()
-            MediaItem.Builder().setUri(Uri.parse(clip.uri)).setClippingConfiguration(clipping).build()
+            val builder = MediaItem.Builder().setUri(Uri.parse(clip.uri))
+            if (clip.isImage) {
+                builder.setImageDurationMs((clip.outMs - clip.inMs).coerceAtLeast(250L))
+            } else {
+                val clipping = MediaItem.ClippingConfiguration.Builder()
+                    .setStartPositionMs(clip.inMs)
+                    .setEndPositionMs(clip.outMs)
+                    .build()
+                builder.setClippingConfiguration(clipping)
+            }
+            builder.build()
         }
         val target = index.coerceIn(0, items.lastIndex)
         p.setMediaItems(items, target, localPositionMs.coerceAtLeast(0L))
@@ -313,7 +321,7 @@ class MainActivity : ComponentActivity() {
         val json = JSONArray()
         clipState.forEach { clip ->
             json.put(JSONObject().put("uri", clip.uri).put("duration", clip.durationMs)
-                .put("in", clip.inMs).put("out", clip.outMs).put("speed", clip.speed).put("id", clip.id))
+                .put("in", clip.inMs).put("out", clip.outMs).put("speed", clip.speed).put("id", clip.id).put("image", clip.isImage))
         }
         getSharedPreferences("proeditstudio_project", MODE_PRIVATE).edit()
             .putString("clips", json.toString())
@@ -345,7 +353,7 @@ class MainActivity : ComponentActivity() {
             for (i in 0 until json.length()) {
                 val item = json.getJSONObject(i)
                 val uri = item.getString("uri")
-                clipState.add(EditClip(uri, item.getLong("duration"), item.getLong("in"), item.getLong("out"), item.optLong("id", System.nanoTime()), item.optDouble("speed", 1.0).toFloat().coerceIn(0.25f, 4f)))
+                clipState.add(EditClip(uri, item.getLong("duration"), item.getLong("in"), item.getLong("out"), item.optLong("id", System.nanoTime()), item.optDouble("speed", 1.0).toFloat().coerceIn(0.25f, 4f), item.optBoolean("image", false)))
             }
             status = if (clipState.isEmpty()) "Import videos to start a project" else "Project restored · ${clipState.size} clips"
         } catch (_: Exception) {
@@ -376,8 +384,10 @@ class MainActivity : ComponentActivity() {
         }
         val output = File(outputDirectory, "ProEditStudio_${System.currentTimeMillis()}.mp4")
         val edited = clipState.map { clip ->
-            val clipping = MediaItem.ClippingConfiguration.Builder().setStartPositionMs(clip.inMs).setEndPositionMs(clip.outMs).build()
-            val item = MediaItem.Builder().setUri(Uri.parse(clip.uri)).setClippingConfiguration(clipping).build()
+            val itemBuilder = MediaItem.Builder().setUri(Uri.parse(clip.uri))
+            if (clip.isImage) itemBuilder.setImageDurationMs((clip.outMs - clip.inMs).coerceAtLeast(250L))
+            else itemBuilder.setClippingConfiguration(MediaItem.ClippingConfiguration.Builder().setStartPositionMs(clip.inMs).setEndPositionMs(clip.outMs).build())
+            val item = itemBuilder.build()
             val builder = EditedMediaItem.Builder(item).setSpeed(object : SpeedProvider {
                 override fun getSpeed(presentationTimeUs: Long): Float = clip.speed
                 override fun getNextSpeedChangeTimeUs(timeUs: Long): Long = C.TIME_UNSET
@@ -403,6 +413,7 @@ class MainActivity : ComponentActivity() {
                 val overlay = androidx.media3.effect.TextOverlay.createStaticTextOverlay(styled)
                 videoEffects.add(androidx.media3.effect.OverlayEffect(listOf(overlay)))
             }
+            if (clip.isImage) builder.setFrameRate(30)
             builder.setEffects(androidx.media3.transformer.Effects(emptyList(), videoEffects))
             builder.build()
         }
@@ -670,7 +681,7 @@ class MainActivity : ComponentActivity() {
                     Text("TIMELINE", color = Color(0xFFB8BEC8), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.3.sp)
                     Text("${clipState.size} clips  ·  ${timeText(total)}", color = Color(0xFF858D99), fontSize = 10.sp)
                     Text("+ Add", color = Color(0xFF21D4A2), fontSize = 12.sp, fontWeight = FontWeight.Bold,
-                        modifier = Modifier.clickable { picker.launch(arrayOf("video/*")) })
+                        modifier = Modifier.clickable { picker.launch(arrayOf("video/*", "image/*")) })
                 }
                 Slider(value = playhead.toFloat().coerceIn(0f, total.toFloat()),
                     onValueChange = { seekTimeline(it.toLong()) }, valueRange = 0f..total.toFloat(),
@@ -682,8 +693,12 @@ class MainActivity : ComponentActivity() {
                             value = withContext(Dispatchers.IO) {
                                 val retriever = MediaMetadataRetriever()
                                 try {
-                                    retriever.setDataSource(context, Uri.parse(clip.uri))
-                                    retriever.getFrameAtTime(clip.inMs * 1000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                                    if (clip.isImage) {
+                                        context.contentResolver.openInputStream(Uri.parse(clip.uri))?.use { android.graphics.BitmapFactory.decodeStream(it) }
+                                    } else {
+                                        retriever.setDataSource(context, Uri.parse(clip.uri))
+                                        retriever.getFrameAtTime(clip.inMs * 1000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                                    }
                                 } catch (_: Exception) { null } finally { try { retriever.release() } catch (_: Exception) { } }
                             }
                         }
@@ -695,7 +710,7 @@ class MainActivity : ComponentActivity() {
                             }) {
                             if (thumb != null) Image(thumb!!.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                             Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().background(Color(0xAA08090D)).padding(4.dp)) {
-                                Text("Clip ${index + 1}  ·  ${timeText(clip.lengthMs)}", color = Color.White, fontSize = 9.sp)
+                                Text("${if (clip.isImage) "Image" else "Clip"} ${index + 1}  ·  ${timeText(clip.lengthMs)}", color = Color.White, fontSize = 9.sp)
                             }
                         }
                     }
