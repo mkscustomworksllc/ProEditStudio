@@ -60,6 +60,15 @@ class TimelineEngineTest {
         assertEquals(2_000L, result.fadeOutMs)
     }
 
+    @Test fun clipSpeedIsClampedAndChangesTimelineDuration() {
+        val project = projectWithTwoClips()
+        val first = project.videoTracks.first().first()
+        val changed = TimelineEngine.setSpeed(project, first.id, 12f)
+        val result = changed.videoTracks.first().first()
+        assertEquals(8f, result.speedPoints.single().multiplier, 0.001f)
+        assertEquals(1_250L, result.timelineDurationMs)
+    }
+
     @Test fun projectHistoryUndoesAndRedoesTimelineEdits() {
         val initial = EditorProject()
         val history = ProjectHistory(initial)
