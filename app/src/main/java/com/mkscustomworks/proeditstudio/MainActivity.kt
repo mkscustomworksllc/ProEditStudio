@@ -335,17 +335,14 @@ class MainActivity : ComponentActivity() {
             val videoEffects = mutableListOf<androidx.media3.common.Effect>()
             // Normalize large source videos before encoding. Qualcomm mobile encoders commonly
             // reject 8K HEVC configurations; a 1080-line output keeps exports broadly compatible.
-            videoEffects.add(androidx.media3.effect.Presentation.createForHeight(
-                1080, androidx.media3.effect.Presentation.LAYOUT_SCALE_TO_FIT
-            ))
-            val overlayEffects = mutableListOf<androidx.media3.common.Effect>()
+            videoEffects.add(androidx.media3.effect.Presentation.createForHeight(1080))
             if (overlayText.isNotBlank()) {
                 val styled = android.text.SpannableString(overlayText)
                 styled.setSpan(android.text.style.ForegroundColorSpan(android.graphics.Color.WHITE), 0, styled.length, android.text.SpannableString.SPAN_EXCLUSIVE_EXCLUSIVE)
                 val overlay = androidx.media3.effect.TextOverlay.createStaticTextOverlay(styled)
-                overlayEffects.add(androidx.media3.effect.OverlayEffect(listOf(overlay)))
+                videoEffects.add(androidx.media3.effect.OverlayEffect(listOf(overlay)))
             }
-            builder.setEffects(androidx.media3.transformer.Effects(videoEffects, overlayEffects))
+            builder.setEffects(androidx.media3.transformer.Effects(emptyList(), videoEffects))
             builder.build()
         }
         val videoSequence = EditedMediaItemSequence.withAudioAndVideoFrom(edited)
