@@ -50,6 +50,8 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.OutputStream
 import java.util.Locale
+import org.json.JSONArray
+import org.json.JSONObject
 import java.util.concurrent.Executors
 
 @UnstableApi
@@ -70,6 +72,12 @@ class MainActivity : Activity() {
     private var player: ExoPlayer? = null
     private var selectedUri: Uri? = null
     private val clipUris = mutableListOf<Uri>()
+    private val clipStartMs = mutableListOf<Long>()
+    private val clipEndMs = mutableListOf<Long>()
+    private val clipSourceDurationMs = mutableListOf<Long>()
+    private data class EditSnapshot(val uris: List<Uri>, val starts: List<Long>, val ends: List<Long>, val durations: List<Long>, val selected: Int)
+    private val undoHistory = ArrayDeque<EditSnapshot>()
+    private val redoHistory = ArrayDeque<EditSnapshot>()
     private var selectedClipIndex = 0
     private val transitionTypes = mutableMapOf<Int, String>()
     private var overlayText: String = ""
@@ -176,6 +184,9 @@ class MainActivity : Activity() {
             setPadding(0, dp(8), 0, dp(20))
         })
         root.addView(makeButton("＋  Create project · Import videos") { openVideoPicker() }, matchWidth())
+        if (getSharedPreferences("editor_projects", MODE_PRIVATE).contains("last_project")) {
+            root.addView(makeButton("↻  Resume last project") { restoreLastProject() }, matchWidth().apply { topMargin = dp(8) })
+        }
         root.addView(makeText("Current tools", 17f).apply { setPadding(0, dp(28), 0, dp(8)) })
         root.addView(makeText("• Video preview and playback\n• Timeline scrubbing\n• Set trim start and end\n• Export trimmed MP4 to your gallery\n\nMore editing tools will be added in later builds.", 14f, Color.rgb(190, 198, 210)))
     }
@@ -201,11 +212,10 @@ class MainActivity : Activity() {
             data?.clipData?.let { clips -> for (i in 0 until clips.itemCount) picked.add(clips.getItemAt(i).uri) }
             data?.data?.let { if (picked.isEmpty()) picked.add(it) }
             if (picked.isEmpty()) return
-            picked.forEach { uri ->
+            picked.distinct().forEach { uri ->
                 try { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: SecurityException) { }
-                if (!clipUris.contains(uri)) clipUris.add(uri)
             }
-            openEditor(clipUris.toList())
+            openEditor(picked.distinct())
         }
     }
 
@@ -213,6 +223,9 @@ class MainActivity : Activity() {
         player?.release()
         clipUris.clear()
         clipUris.addAll(uris)
+        clipStartMs.clear(); clipEndMs.clear(); clipSourceDurationMs.clear()
+        repeat(clipUris.size) { clipStartMs.add(0L); clipEndMs.add(-1L); clipSourceDurationMs.add(-1L) }
+        undoHistory.clear(); redoHistory.clear()
         transitionTypes.clear()
         overlayText = ""
         selectedUri = clipUris.firstOrNull()
@@ -222,6 +235,8 @@ class MainActivity : Activity() {
         baseScreen("ProEditStudio")
         val topRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         topRow.addView(makeButton("‹  Back to projects") { player?.release(); player = null; clipUris.clear(); showHome() }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.2f))
+        topRow.addView(makeButton("Undo") { undoEdit() }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.65f))
+        topRow.addView(makeButton("Redo") { redoEdit() }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.65f))
         topRow.addView(makeButton("＋ Add videos") { openVideoPicker() }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         root.addView(topRow)
 
@@ -327,17 +342,22 @@ class MainActivity : Activity() {
         val exo = ExoPlayer.Builder(this).build()
         player = exo
         playerView.player = exo
-        exo.setMediaItems(clipUris.map { MediaItem.fromUri(it) })
+        exo.setMediaItems(buildClippedMediaItems())
         exo.prepare()
         exo.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_READY) {
                     updateProjectDuration(exo)
-                    trimEndMs = durationMs
-                    trimStartSeek.isEnabled = clipUris.size == 1
-                    trimEndSeek.isEnabled = clipUris.size == 1
-                    syncTrimControls()
-                    statusLabel.text = "Video ready. Choose a tool below, then export."
+                    for (i in clipUris.indices) {
+                        val itemDuration = getWindowDurationMs(exo, i)
+                        if (itemDuration > 0L) {
+                            if (clipSourceDurationMs[i] <= 0L) clipSourceDurationMs[i] = itemDuration
+                            if (clipEndMs[i] < 0L) clipEndMs[i] = itemDuration
+                        }
+                    }
+                    saveLastProject()
+                    syncSelectedTrimUi()
+                    statusLabel.text = "Project ready: " + clipUris.size + " editable clips"
                 } else if (playbackState == Player.STATE_ENDED) {
                     playButton.text = "Play"
                 }
@@ -479,9 +499,12 @@ class MainActivity : Activity() {
                             val from = event.localState as? Int
                             val to = target.tag as? Int
                             if (from != null && to != null && from in clipUris.indices && to in clipUris.indices && from != to) {
-                                val moving = clipUris.removeAt(from)
-                                clipUris.add(to, moving)
+                                val moving = clipUris.removeAt(from); clipUris.add(to, moving)
+                                val a = clipStartMs.removeAt(from); clipStartMs.add(to, a)
+                                val b = clipEndMs.removeAt(from); clipEndMs.add(to, b)
+                                val d = clipSourceDurationMs.removeAt(from); clipSourceDurationMs.add(to, d)
                                 selectedClipIndex = to
+                                commitEdit()
                                 rebuildPlaylist()
                             }
                             target.alpha = 1f
@@ -673,8 +696,9 @@ class MainActivity : Activity() {
                 toolPanel.addView(makeButton("Reset full clip") { trimStartMs = 0L; trimEndMs = durationMs; syncTrimControls() })
             }
             "Split" -> {
-                toolPanel.addView(makeText("Set the playhead as the end of the selected segment. Multi-clip splitting and rearranging are not implemented yet.", 12f, Color.LTGRAY))
-                toolPanel.addView(makeButton("Split point → set OUT") { setTrimEnd() })
+                toolPanel.addView(makeText("Split the selected clip at the current playhead. Both pieces remain independently editable.", 12f, Color.LTGRAY))
+                toolPanel.addView(makeButton("✂ Split selected clip at playhead") { splitSelectedClip() }, matchWidth())
+                toolPanel.addView(makeButton("Delete selected clip") { deleteSelectedClip() }, matchWidth())
             }
             "Speed" -> {
                 toolPanel.addView(makeText("Preview speed (speed-adjusted export is not enabled yet)", 12f, Color.LTGRAY))
@@ -754,9 +778,11 @@ class MainActivity : Activity() {
         exportButton.isEnabled = false
         progress.visibility = View.VISIBLE
         statusLabel.text = if (clipUris.size > 1) "Combining ${clipUris.size} clips…" else "Exporting MP4…"
-        val editedItems = clipUris.map { clipUri ->
-            val media = if (clipUris.size == 1) {
-                val clipping = MediaItem.ClippingConfiguration.Builder().setStartPositionMs(trimStartMs).setEndPositionMs(trimEndMs).build()
+        val editedItems = clipUris.mapIndexed { index, clipUri ->
+            val start = clipStartMs.getOrNull(index) ?: 0L
+            val end = clipEndMs.getOrNull(index) ?: -1L
+            val media = if (end > start) {
+                val clipping = MediaItem.ClippingConfiguration.Builder().setStartPositionMs(start).setEndPositionMs(end).build()
                 MediaItem.Builder().setUri(clipUri).setClippingConfiguration(clipping).build()
             } else MediaItem.fromUri(clipUri)
             val itemBuilder = EditedMediaItem.Builder(media)
