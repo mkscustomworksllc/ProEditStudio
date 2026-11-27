@@ -99,7 +99,7 @@ object TimelineEdits {
         val tracks = project.videoTracks.map { track ->
             track.filterNot { it.id == clipId }.map { clip ->
                 if (ripple && clip.timelineStartMs >= target.timelineEndMs) {
-                    clip.copy(timelineStartMs = (clip.timelineStartMs - target.sourceLengthMs).coerceAtLeast(0L))
+                    clip.copy(timelineStartMs = (clip.timelineStartMs - target.timelineLengthMs).coerceAtLeast(0L))
                 } else clip
             }
         }
