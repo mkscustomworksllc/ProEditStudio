@@ -434,237 +434,185 @@ class MainActivity : ComponentActivity() {
                 try { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) { }
                 audioTrackUri = uri.toString()
                 saveProject()
-                status = "Local music track added · included in export"
+                status = "Local audio added"
             }
         }
-        val exo = remember {
-            ExoPlayer.Builder(context).build().also { player = it }
-        }
-        DisposableEffect(exo) {
-            onDispose { exo.release(); if (player === exo) player = null }
-        }
-        LaunchedEffect(clipState.size) {
-            if (clipState.isNotEmpty() && exo.mediaItemCount == 0) rebuildPlaylist()
-        }
+        val exo = remember { ExoPlayer.Builder(context).build().also { player = it } }
+        DisposableEffect(exo) { onDispose { exo.release(); if (player === exo) player = null } }
+        LaunchedEffect(clipState.size) { if (clipState.isNotEmpty() && exo.mediaItemCount == 0) rebuildPlaylist() }
         var isPlaying by remember { mutableStateOf(false) }
         var playhead by remember { mutableLongStateOf(0L) }
         LaunchedEffect(exo) {
             while (true) {
                 isPlaying = exo.isPlaying
-                val currentIndex = exo.currentMediaItemIndex
-                playhead = if (currentIndex in clipState.indices) {
-                    if (selectedClip != currentIndex) selectedClip = currentIndex
-                    clipState.take(currentIndex).sumOf { it.lengthMs } + exo.currentPosition
+                val index = exo.currentMediaItemIndex
+                playhead = if (index in clipState.indices) {
+                    if (selectedClip != index) selectedClip = index
+                    clipState.take(index).sumOf { it.lengthMs } + exo.currentPosition
                 } else 0L
                 delay(100L)
             }
         }
         val selected = clipState.getOrNull(selectedClip)
-        val totalDuration = clipState.sumOf { it.lengthMs }
-        Column(
-            modifier = Modifier.fillMaxSize().background(Color(0xFF090D12)).safeDrawingPadding()
-                .verticalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                Column {
-                    Text("ProEditStudio", fontSize = 21.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                    Text("LOCAL VIDEO EDITOR", fontSize = 10.sp, color = Color(0xFF8B98A9), letterSpacing = 1.4.sp)
+        val total = clipState.sumOf { it.lengthMs }.coerceAtLeast(1L)
+        var activeTool by remember { mutableStateOf("Edit") }
+        var draftIn by remember(selected?.id, selected?.inMs) { mutableLongStateOf(selected?.inMs ?: 0L) }
+        var draftOut by remember(selected?.id, selected?.outMs) { mutableLongStateOf(selected?.outMs ?: 1L) }
+
+        Column(Modifier.fillMaxSize().background(Color(0xFF08090D)).safeDrawingPadding()) {
+            // Project toolbar
+            Row(
+                Modifier.fillMaxWidth().height(54.dp).padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text("‹", color = Color.White, fontSize = 30.sp, modifier = Modifier.clickable {
+                    status = "Import more media or continue editing"
+                })
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("ProEditStudio", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    Text("Local project", color = Color(0xFF89909C), fontSize = 10.sp)
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    SmallAction("↶", "Undo", undoStates.isNotEmpty()) { undo() }
-                    SmallAction("↷", "Redo", redoStates.isNotEmpty()) { redo() }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("↶", color = if (undoStates.isNotEmpty()) Color.White else Color.DarkGray, fontSize = 22.sp,
+                        modifier = Modifier.clickable(enabled = undoStates.isNotEmpty()) { undo() })
+                    Text("↷", color = if (redoStates.isNotEmpty()) Color.White else Color.DarkGray, fontSize = 22.sp,
+                        modifier = Modifier.clickable(enabled = redoStates.isNotEmpty()) { redo() })
                     Button(
                         onClick = { exportProject() },
                         enabled = clipState.isNotEmpty() && !exporting,
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF20C5A0), contentColor = Color(0xFF06120F))
-                    ) { Text(if (exporting) "Exporting…" else "Export") }
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF21D4A2), contentColor = Color.Black),
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 5.dp)
+                    ) { Text(if (exporting) "Exporting" else "Export", fontWeight = FontWeight.Bold, fontSize = 12.sp) }
                 }
             }
 
-            Box(
-                modifier = Modifier.fillMaxWidth().height(220.dp).clip(RoundedCornerShape(16.dp)).background(Color.Black),
-                contentAlignment = Alignment.Center
-            ) {
+            // Large monitor / preview
+            Box(Modifier.fillMaxWidth().weight(1f).padding(horizontal = 12.dp, vertical = 6.dp)
+                .clip(RoundedCornerShape(10.dp)).background(Color.Black), contentAlignment = Alignment.Center) {
                 if (clipState.isEmpty()) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("▶", fontSize = 38.sp, color = Color(0xFF20C5A0))
-                        Text("Your preview appears here", color = Color.White, fontWeight = FontWeight.SemiBold)
-                        Text("Import multiple videos to build your timeline", color = Color(0xFF9AA7B6), fontSize = 12.sp)
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("＋", color = Color(0xFF21D4A2), fontSize = 42.sp)
+                        Text("Add clips to start editing", color = Color.White, fontSize = 14.sp)
+                        Text("Your video preview will appear here", color = Color(0xFF89909C), fontSize = 11.sp)
                     }
                 } else {
-                    AndroidView(
-                        factory = { viewContext ->
-                            PlayerView(viewContext).apply {
-                                useController = false
-                                player = exo
-                                setShutterBackgroundColor(android.graphics.Color.BLACK)
-                            }
-                        },
-                        update = { it.player = exo },
-                        modifier = Modifier.fillMaxSize()
-                    )
+                    AndroidView(factory = { viewContext ->
+                        PlayerView(viewContext).apply {
+                            useController = false
+                            player = exo
+                            setShutterBackgroundColor(android.graphics.Color.BLACK)
+                        }
+                    }, update = { it.player = exo }, modifier = Modifier.fillMaxSize())
                 }
             }
 
-            Row(horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+            // Transport controls and timecode
+            Row(Modifier.fillMaxWidth().height(44.dp).padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(timeText(playhead), color = Color.White, fontSize = 12.sp)
-                Spacer(Modifier.width(16.dp))
-                SmallAction("⏮", "Previous", clipState.isNotEmpty()) {
-                    val index = (exo.currentMediaItemIndex - 1).coerceAtLeast(0)
-                    exo.seekTo(index, 0L)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(28.dp)) {
+                    Text("⏮", color = Color.White, modifier = Modifier.clickable(enabled = clipState.isNotEmpty()) {
+                        exo.seekTo((exo.currentMediaItemIndex - 1).coerceAtLeast(0), 0L)
+                    })
+                    Text(if (isPlaying) "Ⅱ" else "▶", color = Color.White, fontSize = 22.sp,
+                        modifier = Modifier.clickable(enabled = clipState.isNotEmpty()) { if (exo.isPlaying) exo.pause() else exo.play() })
+                    Text("⏭", color = Color.White, modifier = Modifier.clickable(enabled = clipState.isNotEmpty()) {
+                        exo.seekTo((exo.currentMediaItemIndex + 1).coerceAtMost((clipState.size - 1).coerceAtLeast(0)), 0L)
+                    })
                 }
-                SmallAction(if (isPlaying) "Ⅱ" else "▶", "Play/Pause", clipState.isNotEmpty()) {
-                    if (exo.isPlaying) exo.pause() else exo.play()
-                }
-                SmallAction("⏭", "Next", clipState.isNotEmpty()) {
-                    val index = (exo.currentMediaItemIndex + 1).coerceAtMost((clipState.size - 1).coerceAtLeast(0))
-                    exo.seekTo(index, 0L)
-                }
-                Spacer(Modifier.width(16.dp))
-                Text(timeText(totalDuration), color = Color(0xFF9AA7B6), fontSize = 12.sp)
+                Text(timeText(total), color = Color(0xFF9299A5), fontSize = 12.sp)
             }
 
-            Divider(color = Color(0xFF27313D))
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                Text("TIMELINE", color = Color(0xFF8E9AAA), fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
-                Text("${clipState.size} clips · ${timeText(totalDuration)}", color = Color(0xFF9AA7B6), fontSize = 11.sp)
-                Button(onClick = { picker.launch(arrayOf("video/*")) }, colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF202A36))) {
-                    Text("+ Add", color = Color.White)
+            // Timeline panel
+            Column(Modifier.fillMaxWidth().background(Color(0xFF15171D)).padding(top = 10.dp, bottom = 8.dp)) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("TIMELINE", color = Color(0xFFB8BEC8), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.3.sp)
+                    Text("${clipState.size} clips  ·  ${timeText(total)}", color = Color(0xFF858D99), fontSize = 10.sp)
+                    Text("+ Add", color = Color(0xFF21D4A2), fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.clickable { picker.launch(arrayOf("video/*")) })
                 }
-            }
-            Slider(
-                value = playhead.toFloat().coerceIn(0f, totalDuration.coerceAtLeast(1L).toFloat()),
-                onValueChange = { seekTimeline(it.toLong()) },
-                valueRange = 0f..totalDuration.coerceAtLeast(1L).toFloat(),
-                enabled = clipState.isNotEmpty(),
-                modifier = Modifier.fillMaxWidth().height(22.dp)
-            )
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().height(100.dp)) {
-                itemsIndexed(clipState, key = { _, clip -> clip.id }) { index, clip ->
-                    val thumbnail by produceState<android.graphics.Bitmap?>(
-                        initialValue = null, key1 = clip.uri, key2 = clip.inMs
-                    ) {
-                        value = withContext(Dispatchers.IO) {
-                            val retriever = MediaMetadataRetriever()
-                            try {
-                                retriever.setDataSource(context, Uri.parse(clip.uri))
-                                retriever.getFrameAtTime(clip.inMs * 1000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                            } catch (_: Exception) {
-                                null
-                            } finally {
-                                try { retriever.release() } catch (_: Exception) { }
+                Slider(value = playhead.toFloat().coerceIn(0f, total.toFloat()),
+                    onValueChange = { seekTimeline(it.toLong()) }, valueRange = 0f..total.toFloat(),
+                    enabled = clipState.isNotEmpty(), modifier = Modifier.fillMaxWidth().height(26.dp).padding(horizontal = 8.dp))
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    modifier = Modifier.fillMaxWidth().height(76.dp).padding(horizontal = 8.dp)) {
+                    itemsIndexed(clipState, key = { _, clip -> clip.id }) { index, clip ->
+                        val thumb by produceState<android.graphics.Bitmap?>(null, clip.uri, clip.inMs) {
+                            value = withContext(Dispatchers.IO) {
+                                val retriever = MediaMetadataRetriever()
+                                try {
+                                    retriever.setDataSource(context, Uri.parse(clip.uri))
+                                    retriever.getFrameAtTime(clip.inMs * 1000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                                } catch (_: Exception) { null } finally { try { retriever.release() } catch (_: Exception) { } }
+                            }
+                        }
+                        Box(Modifier.width(112.dp).fillMaxSize().clip(RoundedCornerShape(5.dp))
+                            .border(if (index == selectedClip) 2.dp else 1.dp,
+                                if (index == selectedClip) Color(0xFF21D4A2) else Color(0xFF414650), RoundedCornerShape(5.dp))
+                            .background(Color(0xFF252A33)).clickable {
+                                selectedClip = index; exo.seekTo(index, 0L); exo.pause()
+                            }) {
+                            if (thumb != null) Image(thumb!!.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                            Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().background(Color(0xAA08090D)).padding(4.dp)) {
+                                Text("Clip ${index + 1}  ·  ${timeText(clip.lengthMs)}", color = Color.White, fontSize = 9.sp)
                             }
                         }
                     }
-                    Card(
-                        modifier = Modifier.width(150.dp).height(92.dp).clickable {
-                            selectedClip = index
-                            exo.seekTo(index, 0L)
-                            exo.pause()
-                        }.then(if (index == selectedClip) Modifier.border(2.dp, Color(0xFF20C5A0), RoundedCornerShape(10.dp)) else Modifier),
-                        colors = CardDefaults.cardColors(containerColor = Color(0xFF1B232D)),
-                        shape = RoundedCornerShape(10.dp)
-                    ) {
-                        Box(Modifier.fillMaxSize()) {
-                            if (thumbnail != null) {
-                                Image(
-                                    bitmap = thumbnail!!.asImageBitmap(),
-                                    contentDescription = "Video clip ${index + 1} thumbnail",
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            } else {
-                                Box(Modifier.fillMaxSize().background(Color(0xFF263341)), contentAlignment = Alignment.Center) {
-                                    Text("VIDEO", color = Color(0xFF9AA7B6), fontSize = 10.sp)
-                                }
-                            }
-                            Column(
-                                modifier = Modifier.fillMaxSize().padding(6.dp),
-                                verticalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(
-                                    "${index + 1}",
-                                    color = Color.White,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.clip(RoundedCornerShape(5.dp)).background(Color(0xCC090D12)).padding(horizontal = 6.dp, vertical = 3.dp)
-                                )
-                                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(5.dp)).background(Color(0xCC090D12)).padding(horizontal = 5.dp, vertical = 3.dp)) {
-                                    Text(timeText(clip.lengthMs), color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                    Text("${timeText(clip.inMs)} – ${timeText(clip.outMs)}", color = Color(0xFFD5DEE8), fontSize = 8.sp)
-                                }
-                            }
-                        }
+                    item {
+                        Box(Modifier.width(66.dp).fillMaxSize().clip(RoundedCornerShape(5.dp))
+                            .background(Color(0xFF252A33)).clickable { picker.launch(arrayOf("video/*")) },
+                            contentAlignment = Alignment.Center) { Text("+", color = Color(0xFF21D4A2), fontSize = 26.sp) }
                     }
-                }
-            }
-
-            if (selected != null) {
-                var draftIn by remember(selected.id, selected.inMs, selected.outMs) { mutableLongStateOf(selected.inMs) }
-                var draftOut by remember(selected.id, selected.inMs, selected.outMs) { mutableLongStateOf(selected.outMs) }
-                Column(
-                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xFF151B23)).padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                        Text("TRIM SELECTED CLIP", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                        Text(timeText(selected.lengthMs), color = Color(0xFF20C5A0), fontSize = 12.sp)
-                    }
-                    Text("Start · ${timeText(selected.inMs)}", color = Color(0xFFB8C3D0), fontSize = 11.sp)
-                    Slider(
-                        value = draftIn.toFloat().coerceIn(0f, selected.durationMs.toFloat()),
-                        onValueChange = { value -> draftIn = value.toLong().coerceIn(0L, draftOut - 100L) },
-                        onValueChangeFinished = { trimSelected(newIn = draftIn) },
-                        valueRange = 0f..selected.durationMs.toFloat()
-                    )
-                    Text("End · ${timeText(selected.outMs)}", color = Color(0xFFB8C3D0), fontSize = 11.sp)
-                    Slider(
-                        value = draftOut.toFloat().coerceIn(0f, selected.durationMs.toFloat()),
-                        onValueChange = { value -> draftOut = value.toLong().coerceIn(draftIn + 100L, selected.durationMs) },
-                        onValueChangeFinished = { trimSelected(newOut = draftOut) },
-                        valueRange = 0f..selected.durationMs.toFloat()
-                    )
-                }
-            } else {
-                Text("Add videos to begin editing.", color = Color(0xFF9AA7B6), fontSize = 12.sp)
-            }
-
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                Button(onClick = { audioPicker.launch(arrayOf("audio/*")) }, colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF202A36))) {
-                    Text(if (audioTrackUri == null) "+ Local music" else "Replace music", color = Color.White)
                 }
                 if (audioTrackUri != null) {
-                    Text("Music track added", color = Color(0xFF20C5A0), fontSize = 11.sp, modifier = Modifier.weight(1f))
-                    SmallAction("×", "Remove", true) {
-                        audioTrackUri = null
-                        saveProject()
-                        status = "Music track removed"
-                    }
-                } else {
-                    Text("Optional audio file · mixed into export", color = Color(0xFF9AA7B6), fontSize = 10.sp)
+                    Text("♫  Local audio track", color = Color(0xFF5CCB9F), fontSize = 10.sp,
+                        modifier = Modifier.padding(start = 12.dp, top = 5.dp))
                 }
             }
-            OutlinedTextField(
-                value = overlayText,
-                onValueChange = { overlayText = it },
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text("Optional title overlay (included in export)") },
-                singleLine = true,
-                shape = RoundedCornerShape(12.dp)
-            )
 
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
-                ToolAction("Split", selected != null) { splitAtPlayhead() }
-                ToolAction("Duplicate", selected != null) { duplicateSelected() }
-                ToolAction("Delete", selected != null) { deleteSelected() }
-                ToolAction("Move ←", selectedClip > 0) { moveSelected(-1) }
-                ToolAction("Move →", selectedClip < clipState.lastIndex) { moveSelected(1) }
-                ToolAction("Reset trim", selected != null) {
-                    if (selected != null) trimSelected(newIn = 0L, newOut = selected.durationMs)
+            // Contextual edit controls
+            Column(Modifier.fillMaxWidth().background(Color(0xFF0D0F14)).padding(top = 8.dp)) {
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    listOf("Edit", "Audio", "Text", "Speed", "Adjust", "Canvas").forEach { tool ->
+                        val active = activeTool == tool
+                        Text(tool, color = if (active) Color(0xFF21D4A2) else Color(0xFFB5BBC5),
+                            fontSize = 12.sp, fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+                            modifier = Modifier.clip(RoundedCornerShape(7.dp))
+                                .background(if (active) Color(0xFF1C3932) else Color(0xFF1A1D25))
+                                .clickable { activeTool = tool }.padding(horizontal = 13.dp, vertical = 9.dp))
+                    }
                 }
+                when (activeTool) {
+                    "Edit" -> Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                        ToolAction("Split", selected != null) { splitAtPlayhead() }
+                        ToolAction("Duplicate", selected != null) { duplicateSelected() }
+                        ToolAction("Delete", selected != null) { deleteSelected() }
+                        ToolAction("Move ‹", selectedClip > 0) { moveSelected(-1) }
+                        ToolAction("Move ›", selectedClip < clipState.lastIndex) { moveSelected(1) }
+                        ToolAction("Trim reset", selected != null) { selected?.let { trimSelected(0L, it.durationMs) } }
+                    }
+                    "Audio" -> Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                        ToolAction("＋ Add audio", true) { audioPicker.launch(arrayOf("audio/*")) }
+                        ToolAction("Remove audio", audioTrackUri != null) { audioTrackUri = null; saveProject(); status = "Audio removed" }
+                    }
+                    "Text" -> OutlinedTextField(value = overlayText, onValueChange = { overlayText = it },
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp), label = { Text("Text overlay (included in export)") },
+                        singleLine = true, shape = RoundedCornerShape(9.dp))
+                    "Speed" -> Text("Speed controls are not connected yet", color = Color(0xFF9BA3AF), fontSize = 11.sp,
+                        modifier = Modifier.padding(14.dp))
+                    "Adjust" -> Text("Color adjustment controls are not connected yet", color = Color(0xFF9BA3AF), fontSize = 11.sp,
+                        modifier = Modifier.padding(14.dp))
+                    "Canvas" -> Text("Aspect ratio controls are not connected yet", color = Color(0xFF9BA3AF), fontSize = 11.sp,
+                        modifier = Modifier.padding(14.dp))
+                }
+                Text(status, color = Color(0xFF9299A5), fontSize = 10.sp,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 5.dp))
             }
-            Text(status, color = Color(0xFF9AA7B6), fontSize = 11.sp, modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp))
         }
     }
 
