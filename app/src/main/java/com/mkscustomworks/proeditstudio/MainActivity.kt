@@ -348,6 +348,7 @@ class MainActivity : ComponentActivity() {
             .putString("audio_volumes", JSONArray(audioTrackVolumes).toString())
             .putString("audio_uri", audioTrackUris.firstOrNull())
             .putString("canvas_ratio", canvasRatio)
+            .putString("overlay_text", overlayText)
             .putFloat("text_size", overlayTextSizeSp)
             .putInt("text_color", overlayTextColor)
             .putInt("export_height", exportHeight)
@@ -378,6 +379,7 @@ class MainActivity : ComponentActivity() {
             } catch (_: Exception) { audioTrackVolumes.clear() }
         }
         while (audioTrackVolumes.size < audioTrackUris.size) audioTrackVolumes.add(1f)
+        overlayText = preferences.getString("overlay_text", "") ?: ""
         overlayTextSizeSp = preferences.getFloat("text_size", 28f).coerceIn(12f, 72f)
         overlayTextColor = preferences.getInt("text_color", android.graphics.Color.WHITE)
         canvasRatio = preferences.getString("canvas_ratio", "Original") ?: "Original"
