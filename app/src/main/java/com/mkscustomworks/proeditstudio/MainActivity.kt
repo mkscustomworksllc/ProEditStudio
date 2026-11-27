@@ -111,6 +111,8 @@ class MainActivity : ComponentActivity() {
     private var exporting by mutableStateOf(false)
     private var exportProgress by mutableStateOf(0f)
     private var overlayText by mutableStateOf("")
+    private var overlayTextSizeSp by mutableStateOf(28f)
+    private var overlayTextColor by mutableIntStateOf(android.graphics.Color.WHITE)
     private var canvasRatio by mutableStateOf("Original")
     private var exportHeight by mutableIntStateOf(1080)
     private var exportFps by mutableIntStateOf(30)
@@ -346,6 +348,8 @@ class MainActivity : ComponentActivity() {
             .putString("audio_volumes", JSONArray(audioTrackVolumes).toString())
             .putString("audio_uri", audioTrackUris.firstOrNull())
             .putString("canvas_ratio", canvasRatio)
+            .putFloat("text_size", overlayTextSizeSp)
+            .putInt("text_color", overlayTextColor)
             .putInt("export_height", exportHeight)
             .putInt("export_fps", exportFps)
             .apply()
@@ -374,6 +378,8 @@ class MainActivity : ComponentActivity() {
             } catch (_: Exception) { audioTrackVolumes.clear() }
         }
         while (audioTrackVolumes.size < audioTrackUris.size) audioTrackVolumes.add(1f)
+        overlayTextSizeSp = preferences.getFloat("text_size", 28f).coerceIn(12f, 72f)
+        overlayTextColor = preferences.getInt("text_color", android.graphics.Color.WHITE)
         canvasRatio = preferences.getString("canvas_ratio", "Original") ?: "Original"
         exportHeight = preferences.getInt("export_height", 1080).coerceIn(720, 1080)
         exportFps = preferences.getInt("export_fps", 30).coerceIn(24, 60)
@@ -441,7 +447,8 @@ class MainActivity : ComponentActivity() {
             ))
             if (overlayText.isNotBlank()) {
                 val styled = android.text.SpannableString(overlayText)
-                styled.setSpan(android.text.style.ForegroundColorSpan(android.graphics.Color.WHITE), 0, styled.length, android.text.SpannableString.SPAN_EXCLUSIVE_EXCLUSIVE)
+                styled.setSpan(android.text.style.ForegroundColorSpan(overlayTextColor), 0, styled.length, android.text.SpannableString.SPAN_EXCLUSIVE_EXCLUSIVE)
+                styled.setSpan(android.text.style.AbsoluteSizeSpan((overlayTextSizeSp * resources.displayMetrics.scaledDensity).toInt().coerceAtLeast(1)), 0, styled.length, android.text.SpannableString.SPAN_EXCLUSIVE_EXCLUSIVE)
                 val overlay = androidx.media3.effect.TextOverlay.createStaticTextOverlay(styled)
                 videoEffects.add(androidx.media3.effect.OverlayEffect(listOf(overlay)))
             }
@@ -694,8 +701,8 @@ class MainActivity : ComponentActivity() {
                     if (overlayText.isNotBlank()) {
                         Text(
                             text = overlayText,
-                            color = Color.White,
-                            fontSize = 28.sp,
+                            color = Color(overlayTextColor),
+                            fontSize = overlayTextSizeSp.sp,
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier.align(Alignment.Center)
                                 .background(Color(0x55000000), RoundedCornerShape(5.dp))
@@ -821,9 +828,19 @@ class MainActivity : ComponentActivity() {
                         ToolAction("Remove last", audioTrackUris.isNotEmpty()) { audioTrackUris.removeAt(audioTrackUris.lastIndex); if (audioTrackVolumes.isNotEmpty()) audioTrackVolumes.removeAt(audioTrackVolumes.lastIndex); saveProject(); status = "Audio track removed" }
                         ToolAction("Remove all", audioTrackUris.isNotEmpty()) { audioTrackUris.clear(); audioTrackVolumes.clear(); saveProject(); status = "All audio tracks removed" }
                     }
-                    "Text" -> OutlinedTextField(value = overlayText, onValueChange = { overlayText = it },
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp), label = { Text("Text overlay (included in export)") },
-                        singleLine = true, shape = RoundedCornerShape(9.dp))
+                    "Text" -> Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 5.dp)) {
+                        OutlinedTextField(value = overlayText, onValueChange = { overlayText = it; saveProject() },
+                            modifier = Modifier.fillMaxWidth(), label = { Text("Text overlay") },
+                            singleLine = true, shape = RoundedCornerShape(9.dp))
+                        Text("Text size · ${overlayTextSizeSp.toInt()} sp", color = Color(0xFFB8C1CC), fontSize = 10.sp)
+                        Slider(value = overlayTextSizeSp, onValueChange = { overlayTextSizeSp = it; saveProject() }, valueRange = 12f..72f)
+                        Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                            listOf("White" to android.graphics.Color.WHITE, "Yellow" to android.graphics.Color.YELLOW,
+                                "Red" to android.graphics.Color.RED, "Cyan" to android.graphics.Color.CYAN).forEach { (name, color) ->
+                                ToolAction(name, true) { overlayTextColor = color; saveProject() }
+                            }
+                        }
+                    }
                     "Speed" -> Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
                         Text("Playback speed  ·  ${String.format(Locale.US, "%.2f", selected?.speed ?: 1f)}x", color = Color.White, fontSize = 12.sp)
                         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
