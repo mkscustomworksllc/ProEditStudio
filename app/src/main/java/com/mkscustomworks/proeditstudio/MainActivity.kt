@@ -918,6 +918,30 @@ class MainActivity : ComponentActivity() {
         }
         val videoSequence = EditedMediaItemSequence.withVideoFrom(edited)
         val sequences = mutableListOf(videoSequence)
+        clipState.forEachIndexed { clipIndex, clip ->
+            if (!clip.isImage && !clip.muted && hasAudioTrack(clip.uri)) {
+                val sourceItem = MediaItem.Builder()
+                    .setUri(Uri.parse(clip.uri))
+                    .setClippingConfiguration(MediaItem.ClippingConfiguration.Builder()
+                        .setStartPositionMs(clip.inMs)
+                        .setEndPositionMs(clip.outMs)
+                        .build())
+                    .build()
+                val audioItem = EditedMediaItem.Builder(sourceItem)
+                    .setRemoveVideo(true)
+                    .setSpeed(object : SpeedProvider {
+                        override fun getSpeed(presentationTimeUs: Long): Float = clip.speed
+                        override fun getNextSpeedChangeTimeUs(timeUs: Long): Long = C.TIME_UNSET
+                    })
+                    .setEffects(androidx.media3.transformer.Effects(createAudioProcessors(1f), emptyList()))
+                    .build()
+                val timelineStartMs = clipState.take(clipIndex).sumOf { it.lengthMs }
+                val sequenceBuilder = EditedMediaItemSequence.Builder(setOf(C.TRACK_TYPE_AUDIO))
+                if (timelineStartMs > 0L) sequenceBuilder.addGap(timelineStartMs * 1_000L)
+                sequenceBuilder.addItem(audioItem)
+                sequences.add(sequenceBuilder.build())
+            }
+        }
         audioTrackUris.forEachIndexed { trackIndex, trackUri ->
             val gain = audioTrackVolumes.getOrNull(trackIndex) ?: 1f
             val fadeInMs = audioTrackFadeInMs.getOrNull(trackIndex) ?: 0L
