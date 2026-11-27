@@ -17,13 +17,15 @@ object TimelineEngine {
         audioTracks: List<List<AudioClip>> = this.audioTracks,
         textLayers: List<TextLayer> = this.textLayers,
         overlayLayers: List<OverlayLayer> = this.overlayLayers,
-        playheadMs: Long = this.playheadMs
+        playheadMs: Long = this.playheadMs,
+        markers: List<TimelineMarker> = this.markers
     ) = copy(
         videoTracks = videoTracks,
         audioTracks = audioTracks,
         textLayers = textLayers,
         overlayLayers = overlayLayers,
-        playheadMs = playheadMs.coerceAtLeast(0L)
+        playheadMs = playheadMs.coerceAtLeast(0L),
+        markers = markers.sortedBy { it.positionMs }
     ).touch()
 
     fun insertVideo(project: EditorProject, clip: VideoClip, track: Int = 0, atMs: Long = clip.timelineStartMs): EditorProject {
@@ -107,12 +109,26 @@ object TimelineEngine {
         val tracks = project.videoTracks.map { track ->
             val remaining = track.filterNot { it.id == clipId }
             if (!ripple) remaining else remaining.map { clip ->
-                if (clip.timelineStartMs >= target.timelineEndMs) {
-                    clip.copy(timelineStartMs = (clip.timelineStartMs - target.timelineLengthMs).coerceAtLeast(0L))
-                } else clip
+                if (clip.timelineStartMs >= target.timelineEndMs) clip.copy(
+                    timelineStartMs = (clip.timelineStartMs - target.timelineLengthMs).coerceAtLeast(0L)
+                ) else clip
             }
         }
-        return project.changed(videoTracks = tracks)
+        if (!ripple) return project.changed(videoTracks = tracks)
+        val delta = target.timelineLengthMs
+        val audio = project.audioTracks.map { track -> track.map { clip ->
+            if (clip.timelineStartMs >= target.timelineEndMs) clip.copy(timelineStartMs = (clip.timelineStartMs - delta).coerceAtLeast(0L)) else clip
+        } }
+        val texts = project.textLayers.map { layer ->
+            if (layer.timelineStartMs >= target.timelineEndMs) layer.copy(timelineStartMs = (layer.timelineStartMs - delta).coerceAtLeast(0L)) else layer
+        }
+        val overlays = project.overlayLayers.map { layer ->
+            if (layer.timelineStartMs >= target.timelineEndMs) layer.copy(timelineStartMs = (layer.timelineStartMs - delta).coerceAtLeast(0L)) else layer
+        }
+        val markers = project.markers.map { marker ->
+            if (marker.positionMs >= target.timelineEndMs) marker.copy(positionMs = (marker.positionMs - delta).coerceAtLeast(0L)) else marker
+        }
+        return project.changed(videoTracks = tracks, audioTracks = audio, textLayers = texts, overlayLayers = overlays, markers = markers)
     }
 
     fun duplicateVideo(project: EditorProject, clipId: String, atMs: Long? = null): EditorProject {
@@ -203,6 +219,65 @@ object TimelineEngine {
 
     fun deleteOverlay(project: EditorProject, layerId: String): EditorProject =
         project.changed(overlayLayers = project.overlayLayers.filterNot { it.id == layerId })
+
+    fun moveVideoToTrack(project: EditorProject, clipId: String, targetTrack: Int, newStartMs: Long): EditorProject {
+        require(targetTrack >= 0)
+        val sourceTrack = project.videoTracks.indexOfFirst { track -> track.any { it.id == clipId } }
+        if (sourceTrack < 0) return project
+        val clip = project.videoTracks[sourceTrack].first { it.id == clipId }
+        val tracks = project.videoTracks.map { it.toMutableList() }.toMutableList()
+        tracks[sourceTrack].removeAll { it.id == clipId }
+        while (tracks.size <= targetTrack) tracks.add(mutableListOf())
+        tracks[targetTrack].add(clip.copy(timelineStartMs = newStartMs.coerceAtLeast(0L)))
+        return project.changed(videoTracks = tracks.map { it.sortedBy(VideoClip::timelineStartMs) })
+    }
+
+    fun splitAudio(project: EditorProject, clipId: String, timelinePositionMs: Long): EditorProject {
+        var changed = false
+        val tracks = project.audioTracks.map { track -> track.flatMap { clip ->
+            if (clip.id != clipId || timelinePositionMs <= clip.timelineStartMs || timelinePositionMs >= clip.timelineEndMs) listOf(clip)
+            else {
+                changed = true
+                val sourceSplit = clip.sourceInMs + (timelinePositionMs - clip.timelineStartMs)
+                listOf(clip.copy(sourceOutMs = sourceSplit, fadeOutMs = 0L),
+                    clip.copy(id = UUID.randomUUID().toString(), sourceInMs = sourceSplit, timelineStartMs = timelinePositionMs, fadeInMs = 0L))
+            }
+        } }
+        return if (changed) project.changed(audioTracks = tracks) else project
+    }
+
+    fun duplicateAudio(project: EditorProject, clipId: String, atMs: Long? = null): EditorProject {
+        val found = project.audioTracks.withIndex().firstNotNullOfOrNull { (index, track) ->
+            track.firstOrNull { it.id == clipId }?.let { index to it }
+        } ?: return project
+        val (trackIndex, clip) = found
+        val tracks = project.audioTracks.map { it.toMutableList() }.toMutableList()
+        tracks[trackIndex].add(clip.copy(id = UUID.randomUUID().toString(), timelineStartMs = (atMs ?: clip.timelineEndMs).coerceAtLeast(0L)))
+        return project.changed(audioTracks = tracks.map { it.sortedBy(AudioClip::timelineStartMs) })
+    }
+
+    fun addMarker(project: EditorProject, positionMs: Long, label: String = "Marker", colorArgb: Int = -1): EditorProject =
+        project.changed(markers = project.markers + TimelineMarker(positionMs = positionMs.coerceIn(0L, project.durationMs), label = label.take(80), colorArgb = colorArgb))
+
+    fun moveMarker(project: EditorProject, markerId: String, positionMs: Long): EditorProject =
+        project.changed(markers = project.markers.map { marker ->
+            if (marker.id == markerId) marker.copy(positionMs = positionMs.coerceIn(0L, project.durationMs)) else marker
+        }.sortedBy { it.positionMs })
+
+    fun deleteMarker(project: EditorProject, markerId: String): EditorProject =
+        project.changed(markers = project.markers.filterNot { it.id == markerId })
+
+    fun setAudioVolumeKeyframe(project: EditorProject, clipId: String, timeMs: Long, volume: Float): EditorProject {
+        var found = false
+        val tracks = project.audioTracks.map { track -> track.map { clip ->
+            if (clip.id != clipId) clip else {
+                found = true
+                val frame = Keyframe(timeMs.coerceIn(0L, clip.sourceLengthMs), volume.coerceIn(0f, 2f))
+                clip.copy(volumeKeyframes = (clip.volumeKeyframes.filterNot { it.timeMs == frame.timeMs } + frame).sortedBy { it.timeMs })
+            }
+        } }
+        return if (found) project.changed(audioTracks = tracks) else project
+    }
 
     fun setVideoTransform(project: EditorProject, clipId: String, transform: Transform2D): EditorProject {
         var found = false
