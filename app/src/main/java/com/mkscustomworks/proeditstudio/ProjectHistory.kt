@@ -77,11 +77,13 @@ object TimelineEdits {
                 if (clip.id != clipId || timelinePositionMs <= clip.timelineStartMs ||
                     timelinePositionMs >= clip.timelineEndMs) return@flatMap listOf(clip)
                 val offset = timelinePositionMs - clip.timelineStartMs
-                val sourceSplit = (clip.sourceInMs + offset).coerceIn(clip.sourceInMs, clip.sourceOutMs)
-                val left = clip.copy(sourceOutMs = sourceSplit, transitionOut = TransitionKind.NONE)
+                val sourceSplit = (clip.sourceInMs + clip.sourceOffsetForTimelineOffset(offset)).coerceIn(clip.sourceInMs, clip.sourceOutMs)
+                val (leftSpeed, rightSpeed) = clip.splitSpeedPoints(sourceSplit - clip.sourceInMs)
+                val left = clip.copy(sourceOutMs = sourceSplit, speedPoints = leftSpeed, transitionOut = TransitionKind.NONE)
                 val right = clip.copy(
                     id = java.util.UUID.randomUUID().toString(),
                     sourceInMs = sourceSplit,
+                    speedPoints = rightSpeed,
                     timelineStartMs = timelinePositionMs,
                     transitionOut = clip.transitionOut
                 )
