@@ -1291,7 +1291,7 @@ class MainActivity : ComponentActivity() {
         }
 
         val compositorSettings = object : androidx.media3.common.VideoCompositorSettings {
-            override fun getOutputSize(inputSizes: MutableList<android.util.Size>): android.util.Size {
+            override fun getOutputSize(inputSizes: MutableList<androidx.media3.common.util.Size>): android.util.Size {
                 val baseIndex = visualInputs.indexOfLast { input -> input.videoClip != null && input.trackIndex == 0 }
                 val source = inputSizes.getOrNull(baseIndex) ?: inputSizes.lastOrNull()
                     ?: android.util.Size(exportHeight * 16 / 9, exportHeight)
