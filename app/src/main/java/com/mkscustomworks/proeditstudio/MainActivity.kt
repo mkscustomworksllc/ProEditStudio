@@ -99,7 +99,9 @@ private data class EditClip(
     val id: Long = System.nanoTime(),
     val speed: Float = 1f,
     val isImage: Boolean = false,
-    val rotationDegrees: Float = 0f
+    val rotationDegrees: Float = 0f,
+    val brightness: Float = 0f,
+    val contrast: Float = 0f
 ) {
     val lengthMs: Long get() = ((outMs - inMs).coerceAtLeast(0L) / speed.coerceIn(0.25f, 4f)).toLong()
 }
@@ -183,6 +185,18 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun videoEffectsFor(clip: EditClip): List<androidx.media3.common.Effect> {
+        val effects = mutableListOf<androidx.media3.common.Effect>()
+        if (clip.rotationDegrees != 0f) effects.add(androidx.media3.effect.ScaleAndRotateTransformation.Builder().setRotationDegrees(clip.rotationDegrees).build())
+        if (clip.brightness != 0f) effects.add(androidx.media3.effect.Brightness(clip.brightness.coerceIn(-1f, 1f)))
+        if (clip.contrast != 0f) effects.add(androidx.media3.effect.Contrast(clip.contrast.coerceIn(-1f, 1f)))
+        return effects
+    }
+
+    private fun applySelectedPreviewEffects() {
+        clipState.getOrNull(selectedClip)?.let { player?.setVideoEffects(videoEffectsFor(it)) }
+    }
+
     private fun rebuildPlaylist(index: Int = selectedClip, localPositionMs: Long = 0L, autoPlay: Boolean = false) {
         val p = player ?: return
         if (clipState.isEmpty()) {
@@ -203,8 +217,7 @@ class MainActivity : ComponentActivity() {
             builder.build()
         }
         val target = index.coerceIn(0, items.lastIndex)
-        p.setVideoEffects(listOf(androidx.media3.effect.ScaleAndRotateTransformation.Builder()
-            .setRotationDegrees(clipState[target].rotationDegrees).build()))
+        p.setVideoEffects(videoEffectsFor(clipState[target]))
         p.setMediaItems(items, target, localPositionMs.coerceAtLeast(0L))
         p.prepare()
         if (autoPlay) p.play() else p.pause()
@@ -256,9 +269,24 @@ class MainActivity : ComponentActivity() {
         if (clipState[selectedClip].rotationDegrees == rotation) return
         rememberUndo()
         clipState[selectedClip] = clipState[selectedClip].copy(rotationDegrees = rotation)
-        player?.setVideoEffects(listOf(androidx.media3.effect.ScaleAndRotateTransformation.Builder().setRotationDegrees(rotation).build()))
+        applySelectedPreviewEffects()
         saveProject()
         status = "Clip rotation set to ${rotation.toInt()}°"
+    }
+
+    private fun setSelectedColor(brightness: Float? = null, contrast: Float? = null) {
+        if (selectedClip !in clipState.indices) return
+        val current = clipState[selectedClip]
+        val next = current.copy(
+            brightness = (brightness ?: current.brightness).coerceIn(-1f, 1f),
+            contrast = (contrast ?: current.contrast).coerceIn(-1f, 1f)
+        )
+        if (next == current) return
+        rememberUndo()
+        clipState[selectedClip] = next
+        applySelectedPreviewEffects()
+        saveProject()
+        status = "Clip color adjustment updated"
     }
 
     private fun setSelectedSpeed(speed: Float) {
@@ -347,7 +375,7 @@ class MainActivity : ComponentActivity() {
         val json = JSONArray()
         clipState.forEach { clip ->
             json.put(JSONObject().put("uri", clip.uri).put("duration", clip.durationMs)
-                .put("in", clip.inMs).put("out", clip.outMs).put("speed", clip.speed).put("id", clip.id).put("image", clip.isImage).put("rotation", clip.rotationDegrees))
+                .put("in", clip.inMs).put("out", clip.outMs).put("speed", clip.speed).put("id", clip.id).put("image", clip.isImage).put("rotation", clip.rotationDegrees).put("brightness", clip.brightness).put("contrast", clip.contrast))
         }
         val preferences = getSharedPreferences("proeditstudio_project", MODE_PRIVATE)
         val snapshot = JSONObject()
@@ -435,7 +463,8 @@ class MainActivity : ComponentActivity() {
             for (i in 0 until json.length()) {
                 val item = json.getJSONObject(i)
                 val uri = item.getString("uri")
-                clipState.add(EditClip(uri, item.getLong("duration"), item.getLong("in"), item.getLong("out"), item.optLong("id", System.nanoTime()), item.optDouble("speed", 1.0).toFloat().coerceIn(0.25f, 4f), item.optBoolean("image", false), item.optDouble("rotation", 0.0).toFloat()))
+                clipState.add(EditClip(uri, item.getLong("duration"), item.getLong("in"), item.getLong("out"), item.optLong("id", System.nanoTime()), item.optDouble("speed", 1.0).toFloat().coerceIn(0.25f, 4f), item.optBoolean("image", false), item.optDouble("rotation", 0.0).toFloat(),
+                item.optDouble("brightness", 0.0).toFloat(), item.optDouble("contrast", 0.0).toFloat()))
             }
             status = if (clipState.isEmpty()) "Import videos to start a project" else "Project restored · ${clipState.size} clips"
         } catch (_: Exception) {
@@ -558,9 +587,7 @@ class MainActivity : ComponentActivity() {
                 override fun getSpeed(presentationTimeUs: Long): Float = clip.speed
                 override fun getNextSpeedChangeTimeUs(timeUs: Long): Long = C.TIME_UNSET
             })
-            val videoEffects = mutableListOf<androidx.media3.common.Effect>()
-            if (clip.rotationDegrees != 0f) videoEffects.add(androidx.media3.effect.ScaleAndRotateTransformation.Builder()
-                .setRotationDegrees(clip.rotationDegrees).build())
+            val videoEffects = videoEffectsFor(clip).toMutableList()
             // Normalize large source videos before encoding. Qualcomm mobile encoders commonly
             // reject 8K HEVC configurations; a 1080-line output keeps exports broadly compatible.
             videoEffects.add(androidx.media3.effect.Presentation.createForHeight(exportHeight))
@@ -764,8 +791,7 @@ class MainActivity : ComponentActivity() {
                     if (selectedClip != index) {
                         selectedClip = index
                         clipState.getOrNull(index)?.let { clip ->
-                            exo.setVideoEffects(listOf(androidx.media3.effect.ScaleAndRotateTransformation.Builder()
-                                .setRotationDegrees(clip.rotationDegrees).build()))
+                            exo.setVideoEffects(videoEffectsFor(clip))
                         }
                     }
                     clipState.take(index).sumOf { it.lengthMs } + (exo.currentPosition / clipState[index].speed).toLong()
@@ -985,7 +1011,11 @@ class MainActivity : ComponentActivity() {
                                 ToolAction("${degrees.toInt()}°", selected != null) { setSelectedRotation(degrees) }
                             }
                         }
-                        Text("Rotation is applied to the selected clip in preview and export. Color grading controls are still being developed.", color = Color(0xFF8993A1), fontSize = 10.sp)
+                        Text("Brightness · ${String.format(Locale.US, "%.2f", selected?.brightness ?: 0f)}", color = Color(0xFFB8C1CC), fontSize = 10.sp)
+                        Slider(value = selected?.brightness ?: 0f, onValueChange = { setSelectedColor(brightness = it) }, valueRange = -1f..1f, enabled = selected != null)
+                        Text("Contrast · ${String.format(Locale.US, "%.2f", selected?.contrast ?: 0f)}", color = Color(0xFFB8C1CC), fontSize = 10.sp)
+                        Slider(value = selected?.contrast ?: 0f, onValueChange = { setSelectedColor(contrast = it) }, valueRange = -1f..1f, enabled = selected != null)
+                        Text("Rotation, brightness and contrast are applied to the selected clip in preview and export.", color = Color(0xFF8993A1), fontSize = 10.sp)
                     }
                     "Export" -> Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
                         Text("Export resolution · ${exportHeight}p", color = Color.White, fontSize = 12.sp)
