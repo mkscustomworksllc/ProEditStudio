@@ -875,10 +875,18 @@ class MainActivity : ComponentActivity() {
                 val fadeStartUs = (sourceDurationMs - fadeOutMs).coerceAtLeast(0L) * 1_000L
                 gainBuilder.addFadeAt(fadeStartUs, fadeOutMs * 1_000L, androidx.media3.common.audio.DefaultGainProvider.FADE_OUT_LINEAR)
             }
-            val audioProcessor = androidx.media3.common.audio.GainProcessor(gainBuilder.build())
+            val channelMixer = androidx.media3.common.audio.ChannelMixingAudioProcessor().apply {
+                putChannelMixingMatrix(androidx.media3.common.audio.ChannelMixingMatrix(1, 2, floatArrayOf(1f, 1f)))
+                putChannelMixingMatrix(androidx.media3.common.audio.ChannelMixingMatrix(2, 2, floatArrayOf(1f, 0f, 0f, 1f)))
+            }
+            val audioProcessors = listOf(
+                androidx.media3.common.audio.ToInt16PcmAudioProcessor(),
+                channelMixer,
+                androidx.media3.common.audio.GainProcessor(gainBuilder.build())
+            )
             val audioItem = EditedMediaItem.Builder(MediaItem.fromUri(Uri.parse(trackUri)))
                 .setRemoveVideo(true)
-                .setEffects(androidx.media3.transformer.Effects(listOf(audioProcessor), emptyList()))
+                .setEffects(androidx.media3.transformer.Effects(audioProcessors, emptyList()))
                 .build()
             // Each local audio asset is a separate parallel composition sequence, so
             // multiple music/ambience/voice tracks are mixed together rather than concatenated.
