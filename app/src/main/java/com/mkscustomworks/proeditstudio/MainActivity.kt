@@ -96,8 +96,13 @@ class MainActivity : Activity() {
                 timeLabel.text = "${formatTime(position)} / ${formatTime(durationMs)}"
                 val windowDuration = getWindowDurationMs(p, windowIndex)
                 val remaining = windowDuration - windowPosition
+                if (clipUris.size == 1 && trimEndMs > 0L && position >= trimEndMs && p.isPlaying) {
+                    p.pause()
+                    p.seekTo(trimStartMs)
+                    playButton.text = "Play"
+                }
                 if (p.isPlaying && windowIndex < clipUris.lastIndex &&
-                    transitionTypes[windowIndex] == "Fade" && remaining in 1..350 &&
+                    transitionTypes[windowIndex] == "Fade" && remaining > 0L && remaining <= 350L &&
                     transitionFadeBoundary != windowIndex) {
                     transitionFadeBoundary = windowIndex
                     playerView.animate().cancel()
