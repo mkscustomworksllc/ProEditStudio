@@ -360,8 +360,11 @@ class MainActivity : Activity() {
                     for (i in clipUris.indices) {
                         val itemDuration = getWindowDurationMs(exo, i)
                         if (itemDuration > 0L) {
-                            if (clipSourceDurationMs[i] <= 0L) clipSourceDurationMs[i] = itemDuration
-                            if (clipEndMs[i] < 0L) clipEndMs[i] = itemDuration
+                            val sourceStart = clipStartMs[i]
+                            if (clipSourceDurationMs[i] <= 0L || clipSourceDurationMs[i] < sourceStart + itemDuration) {
+                                clipSourceDurationMs[i] = sourceStart + itemDuration
+                            }
+                            if (clipEndMs[i] < 0L) clipEndMs[i] = sourceStart + itemDuration
                         }
                     }
                     saveLastProject()
@@ -465,15 +468,44 @@ class MainActivity : Activity() {
         }
         timelineScroll.addView(timelineContent)
         timelineViewport.addView(timelineScroll, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        timelinePlayhead = View(this).apply { setBackgroundColor(Color.rgb(255, 65, 75)); elevation = dp(8).toFloat() }
-        timelineViewport.addView(timelinePlayhead, FrameLayout.LayoutParams(dp(2), dp(98), Gravity.TOP or Gravity.LEFT))
-        timelineViewport.setOnTouchListener { _, event ->
-            if (event.action == android.view.MotionEvent.ACTION_UP && durationMs > 0L && timelineContent.width > 0) {
-                val contentX = (event.x + timelineScroll.scrollX).coerceIn(0f, timelineContent.width.toFloat())
-                val target = (durationMs * (contentX / timelineContent.width)).toLong()
-                player?.let { seekProjectPosition(it, target.coerceIn(0L, durationMs)) }
+        // Wide transparent drag target with a thin red center line. The timeline itself remains horizontally scrollable.
+        timelinePlayhead = FrameLayout(this).apply {
+            setBackgroundColor(Color.TRANSPARENT)
+            elevation = dp(12).toFloat()
+            isClickable = true
+            addView(View(this@MainActivity).apply { setBackgroundColor(Color.rgb(255, 65, 75)) },
+                FrameLayout.LayoutParams(dp(2), dp(98), Gravity.TOP or Gravity.CENTER_HORIZONTAL))
+        }
+        timelineViewport.addView(timelinePlayhead, FrameLayout.LayoutParams(dp(32), dp(98), Gravity.TOP or Gravity.LEFT))
+        timelinePlayhead.setOnTouchListener { handle, event ->
+            val p = player
+            if (p == null || durationMs <= 0L || timelineContent.width <= 0) return@setOnTouchListener true
+            when (event.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> {
+                    handle.parent?.requestDisallowInterceptTouchEvent(true)
+                    p.pause()
+                    playButton.text = "Play"
+                    true
+                }
+                android.view.MotionEvent.ACTION_MOVE, android.view.MotionEvent.ACTION_UP -> {
+                    val screen = IntArray(2)
+                    timelineViewport.getLocationOnScreen(screen)
+                    val viewportX = (event.rawX - screen[0]).coerceIn(0f, timelineViewport.width.toFloat())
+                    val contentX = (viewportX + timelineScroll.scrollX).coerceIn(0f, timelineContent.width.toFloat())
+                    val target = (durationMs * (contentX / timelineContent.width)).toLong().coerceIn(0L, durationMs)
+                    seekProjectPosition(p, target)
+                    updateTimelinePlayhead(target, false)
+                    if (event.actionMasked == android.view.MotionEvent.ACTION_UP) {
+                        handle.parent?.requestDisallowInterceptTouchEvent(false)
+                    }
+                    true
+                }
+                android.view.MotionEvent.ACTION_CANCEL -> {
+                    handle.parent?.requestDisallowInterceptTouchEvent(false)
+                    true
+                }
+                else -> true
             }
-            true
         }
         clipListPanel.addView(timelineViewport, matchWidth())
         val cards = timelineContent
@@ -606,7 +638,7 @@ class MainActivity : Activity() {
         val desiredScroll = (absoluteX - timelineViewport.width / 2).coerceAtLeast(0)
             .coerceAtMost((timelineContent.width - timelineViewport.width).coerceAtLeast(0))
         if (playing && timelineScroll.scrollX != desiredScroll) timelineScroll.scrollTo(desiredScroll, 0)
-        val visibleX = absoluteX - timelineScroll.scrollX
+        val visibleX = absoluteX - timelineScroll.scrollX - dp(16)
         timelinePlayhead.translationX = visibleX.toFloat()
         timelinePlayhead.visibility = View.VISIBLE
     }
@@ -622,17 +654,18 @@ class MainActivity : Activity() {
         if (count == 0) return
         var total = 0L
         for (i in 0 until count) {
-            val itemDuration = getWindowDurationMs(exo, i)
+            val windowDuration = getWindowDurationMs(exo, i)
+            val storedStart = clipStartMs.getOrNull(i) ?: 0L
+            val storedEnd = clipEndMs.getOrNull(i) ?: -1L
+            val itemDuration = when {
+                storedEnd > storedStart -> storedEnd - storedStart
+                windowDuration > 0L -> windowDuration
+                else -> 0L
+            }
             if (itemDuration <= 0L) return
             total += itemDuration
         }
-        if (total > 0L) {
-            durationMs = total
-            if (clipUris.size == 1) {
-                trimEndMs = durationMs
-                if (::trimEndSeek.isInitialized) syncTrimControls()
-            }
-        }
+        if (total > 0L) durationMs = total
     }
 
     private fun projectPositionMs(exo: ExoPlayer, index: Int, localPositionMs: Long): Long {
@@ -650,8 +683,11 @@ class MainActivity : Activity() {
             val itemDuration = getWindowDurationMs(exo, i)
             if (itemDuration > 0L && remaining < itemDuration) {
                 selectedClipIndex = i
+                selectedUri = clipUris.getOrNull(i)
                 exo.seekTo(i, remaining)
-                refreshClipList()
+                trimStartMs = clipStartMs.getOrNull(i) ?: 0L
+                trimEndMs = clipEndMs.getOrNull(i) ?: 0L
+                syncSelectedTrimUi()
                 updateTimelinePlayhead(projectPositionMs(exo, i, remaining), false)
                 return
             }
@@ -773,9 +809,17 @@ class MainActivity : Activity() {
     }
 
     private fun exportVideo() {
-        val uri = selectedUri ?: return
-        if (durationMs <= 0L || (clipUris.size == 1 && trimEndMs <= trimStartMs)) {
-            Toast.makeText(this, "Wait for the video to load and check your trim points.", Toast.LENGTH_LONG).show()
+        if (clipUris.isEmpty()) {
+            Toast.makeText(this, "Import at least one video before exporting.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val invalidRange = clipUris.indices.any { i ->
+            val end = clipEndMs.getOrNull(i) ?: -1L
+            val start = clipStartMs.getOrNull(i) ?: 0L
+            end > 0L && end <= start
+        }
+        if (invalidRange) {
+            Toast.makeText(this, "One of the clips has an invalid trim range. Check its IN and OUT points.", Toast.LENGTH_LONG).show()
             return
         }
         val outputDir = getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: cacheDir
@@ -898,6 +942,10 @@ class MainActivity : Activity() {
         val end = clipEndMs[i]
         if (splitAt <= clipStartMs[i] + 250L || end <= 0L || splitAt >= end - 250L) {
             Toast.makeText(this, "Move the playhead inside the selected clip before splitting.", Toast.LENGTH_LONG).show()
+            return
+        }
+        if (player?.playbackState != Player.STATE_READY) {
+            Toast.makeText(this, "Wait until the selected clip is ready to preview, then move the playhead and split.", Toast.LENGTH_LONG).show()
             return
         }
         val uri = clipUris[i]
