@@ -475,6 +475,14 @@ class MainActivity : ComponentActivity() {
             } catch (_: Exception) { audioTrackVolumes.clear() }
         }
         while (audioTrackVolumes.size < audioTrackUris.size) audioTrackVolumes.add(1f)
+        audioTrackFadeInMs.clear()
+        audioTrackFadeOutMs.clear()
+        val fadesIn = JSONArray(preferences.getString("audio_fade_in", "[]") ?: "[]")
+        val fadesOut = JSONArray(preferences.getString("audio_fade_out", "[]") ?: "[]")
+        for (i in 0 until fadesIn.length()) audioTrackFadeInMs.add(fadesIn.optLong(i, 0L).coerceIn(0L, 10_000L))
+        for (i in 0 until fadesOut.length()) audioTrackFadeOutMs.add(fadesOut.optLong(i, 0L).coerceIn(0L, 10_000L))
+        while (audioTrackFadeInMs.size < audioTrackUris.size) audioTrackFadeInMs.add(0L)
+        while (audioTrackFadeOutMs.size < audioTrackUris.size) audioTrackFadeOutMs.add(0L)
         overlayText = preferences.getString("overlay_text", "") ?: ""
         overlayTextSizeSp = preferences.getFloat("text_size", 28f).coerceIn(12f, 72f)
         overlayTextColor = preferences.getInt("text_color", android.graphics.Color.WHITE)
@@ -530,8 +538,8 @@ class MainActivity : ComponentActivity() {
         while (audioTrackVolumes.size < audioTrackUris.size) audioTrackVolumes.add(1f)
         audioTrackFadeInMs.clear()
         audioTrackFadeOutMs.clear()
-        val fadesIn = JSONArray(preferences.getString("audio_fade_in", "[]") ?: "[]")
-        val fadesOut = JSONArray(preferences.getString("audio_fade_out", "[]") ?: "[]")
+        val fadesIn = JSONArray(snapshot.optString("audio_fade_in", "[]"))
+        val fadesOut = JSONArray(snapshot.optString("audio_fade_out", "[]"))
         for (i in 0 until fadesIn.length()) audioTrackFadeInMs.add(fadesIn.optLong(i, 0L).coerceIn(0L, 10_000L))
         for (i in 0 until fadesOut.length()) audioTrackFadeOutMs.add(fadesOut.optLong(i, 0L).coerceIn(0L, 10_000L))
         while (audioTrackFadeInMs.size < audioTrackUris.size) audioTrackFadeInMs.add(0L)
