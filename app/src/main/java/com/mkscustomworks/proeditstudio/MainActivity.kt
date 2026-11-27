@@ -615,25 +615,58 @@ class MainActivity : ComponentActivity() {
     /** Reconcile legacy screen controls into the immutable project graph before persistence/render work. */
     private fun buildProjectModel(): EditorProject {
         var cursor = 0L
+        val existingVideos = editorProject.videoTracks.flatten().associateBy {
+            it.id.toLongOrNull() ?: it.id.hashCode().toLong()
+        }
         val primaryVideo = clipState.map { clip ->
+            val existing = existingVideos[clip.id]
+            val speedPoints = if (existing?.speedPoints?.firstOrNull()?.multiplier == clip.speed) {
+                existing.speedPoints
+            } else listOf(SpeedPoint(0L, clip.speed.coerceIn(0.1f, 8f)))
+            }
             val model = VideoClip(
-                id = clip.id.toString(), sourceUri = clip.uri, sourceDurationMs = clip.durationMs,
-                sourceInMs = clip.inMs, sourceOutMs = clip.outMs, timelineStartMs = cursor,
+                id = existing?.id ?: clip.id.toString(),
+                sourceUri = clip.uri, sourceDurationMs = clip.durationMs,
+                sourceInMs = clip.inMs, sourceOutMs = clip.outMs,
+                timelineStartMs = existing?.timelineStartMs ?: cursor,
                 volume = clip.volume, muted = clip.muted,
-                transform = Transform2D(scaleX = clip.scale, scaleY = clip.scale, rotationDegrees = clip.rotationDegrees),
-                color = ColorAdjustments(brightness = clip.brightness, contrast = (1f + clip.contrast).coerceAtLeast(0.01f)),
-                speedPoints = listOf(SpeedPoint(0L, clip.speed.coerceIn(0.1f, 8f)))
+                transform = (existing?.transform ?: Transform2D()).copy(
+                    scaleX = clip.scale, scaleY = clip.scale, rotationDegrees = clip.rotationDegrees
+                ),
+                color = (existing?.color ?: ColorAdjustments()).copy(
+                    brightness = clip.brightness,
+                    contrast = (1f + clip.contrast).coerceAtLeast(0.01f)
+                ),
+                speedPoints = speedPoints,
+                opacityKeyframes = existing?.opacityKeyframes.orEmpty(),
+                positionXKeyframes = existing?.positionXKeyframes.orEmpty(),
+                positionYKeyframes = existing?.positionYKeyframes.orEmpty(),
+                scaleKeyframes = existing?.scaleKeyframes.orEmpty(),
+                rotationKeyframes = existing?.rotationKeyframes.orEmpty(),
+                reverse = existing?.reverse ?: false,
+                transitionOut = existing?.transitionOut ?: TransitionKind.NONE,
+                transitionDurationMs = existing?.transitionDurationMs ?: 500L
             )
-            cursor += model.timelineLengthMs
+            cursor = maxOf(cursor, model.timelineEndMs)
             model
         }
         val videoTracks = listOf(primaryVideo) + editorProject.videoTracks.drop(1)
+        val existingAudio = editorProject.audioTracks.firstOrNull().orEmpty().associateBy { it.sourceUri }
         val primaryAudio = audioTrackUris.mapIndexed { index, uri ->
-            val duration = try { durationOf(Uri.parse(uri)) } catch (_: Exception) { 1L }
-            AudioClip(sourceUri = uri, sourceDurationMs = duration,
-                volume = audioTrackVolumes.getOrNull(index) ?: 1f,
-                fadeInMs = audioTrackFadeInMs.getOrNull(index) ?: 0L,
-                fadeOutMs = audioTrackFadeOutMs.getOrNull(index) ?: 0L)
+            val existing = existingAudio[uri]
+            val duration = existing?.sourceDurationMs ?: try { durationOf(Uri.parse(uri)) } catch (_: Exception) { 1L }
+            AudioClip(
+                id = existing?.id ?: java.util.UUID.randomUUID().toString(),
+                sourceUri = uri, sourceDurationMs = duration,
+                sourceInMs = existing?.sourceInMs ?: 0L,
+                sourceOutMs = existing?.sourceOutMs ?: duration,
+                timelineStartMs = existing?.timelineStartMs ?: 0L,
+                volume = audioTrackVolumes.getOrNull(index) ?: existing?.volume ?: 1f,
+                muted = existing?.muted ?: false,
+                fadeInMs = audioTrackFadeInMs.getOrNull(index) ?: existing?.fadeInMs ?: 0L,
+                fadeOutMs = audioTrackFadeOutMs.getOrNull(index) ?: existing?.fadeOutMs ?: 0L,
+                volumeKeyframes = existing?.volumeKeyframes.orEmpty()
+            )
         }
         val audioTracks = if (primaryAudio.isEmpty()) editorProject.audioTracks.drop(1)
             else listOf(primaryAudio) + editorProject.audioTracks.drop(1)
