@@ -317,16 +317,6 @@ class MainActivity : ComponentActivity() {
             "B&W" -> effects.add(androidx.media3.effect.RgbFilter.createGrayscaleFilter())
             "Invert" -> effects.add(androidx.media3.effect.RgbFilter.createInvertedFilter())
         }
-        overlayBitmap?.let { bitmap ->
-            val settings = androidx.media3.effect.StaticOverlaySettings.Builder()
-                .setScale(overlayScale, overlayScale)
-                .setAlphaScale(overlayAlpha)
-                .setOverlayFrameAnchor(1f, -1f)
-                .setBackgroundFrameAnchor(0.82f, -0.82f)
-                .build()
-            val overlay = androidx.media3.effect.BitmapOverlay.createStaticBitmapOverlay(bitmap, settings)
-            effects.add(androidx.media3.effect.OverlayEffect(listOf(overlay)))
-        }
         return effects
     }
 
@@ -419,6 +409,45 @@ class MainActivity : ComponentActivity() {
         }
         selectedClip = targetIndex
         player?.seekTo(targetIndex, localPosition)
+    }
+
+    private fun duplicateSelectedAsPip() {
+        val base = buildProjectModel()
+        val source = base.videoTracks.firstOrNull()?.getOrNull(selectedClip) ?: run {
+            status = "Select a video clip before adding picture-in-picture"
+            return
+        }
+        rememberUndo()
+        val pip = source.copy(
+            id = java.util.UUID.randomUUID().toString(),
+            transform = source.transform.copy(x = 0.62f, y = -0.62f, scaleX = 0.34f, scaleY = 0.34f, opacity = 1f)
+        )
+        editorProject = TimelineEngine.insertVideo(base, pip, track = 1, atMs = source.timelineStartMs)
+        projectHistory.commit(editorProject)
+        saveProject()
+        status = "Picture-in-picture layer added to Video 2"
+    }
+
+    private fun clearPipTracks() {
+        var next = buildProjectModel()
+        val pipIds = next.videoTracks.drop(1).flatten().map { it.id }
+        if (pipIds.isEmpty()) return
+        rememberUndo()
+        pipIds.forEach { id -> next = TimelineEngine.deleteVideo(next, id, ripple = false) }
+        editorProject = next
+        projectHistory.commit(editorProject)
+        saveProject()
+        status = "Additional video layers removed"
+    }
+
+    private fun setSelectedTransition(kind: TransitionKind, durationMs: Long) {
+        val base = buildProjectModel()
+        val clip = base.videoTracks.firstOrNull()?.getOrNull(selectedClip) ?: return
+        rememberUndo()
+        editorProject = TimelineEngine.setTransition(base, clip.id, kind, durationMs)
+        projectHistory.commit(editorProject)
+        saveProject()
+        status = if (kind == TransitionKind.NONE) "Transition removed" else "${kind.name.lowercase().replaceFirstChar { it.uppercase() }} transition added to export timeline"
     }
 
     private fun splitAtPlayhead() {
@@ -693,9 +722,14 @@ class MainActivity : ComponentActivity() {
                 listOf(updated) + editorProject.textLayers.filterNot { it.id == existing?.id }
             }
         val overlayLayers = overlayImageUri?.let { uri ->
-            listOf(OverlayLayer(sourceUri = uri, timelineStartMs = 0L, durationMs = maxOf(cursor, 1L),
-                transform = Transform2D(scaleX = overlayScale, scaleY = overlayScale, opacity = overlayAlpha))) +
-                editorProject.overlayLayers.drop(1)
+            val existing = editorProject.overlayLayers.firstOrNull { it.sourceUri == uri }
+            val updated = existing?.copy(transform = existing.transform.copy(
+                scaleX = overlayScale, scaleY = overlayScale, opacity = overlayAlpha
+            )) ?: OverlayLayer(
+                sourceUri = uri, timelineStartMs = 0L, durationMs = maxOf(cursor, 1L),
+                transform = Transform2D(scaleX = overlayScale, scaleY = overlayScale, opacity = overlayAlpha)
+            )
+            listOf(updated) + editorProject.overlayLayers.filterNot { it.id == existing?.id }
         } ?: editorProject.overlayLayers
         val ratio = when (canvasRatio) {
             "16:9" -> ProjectAspectRatio.LANDSCAPE_16_9
@@ -1625,6 +1659,19 @@ class MainActivity : ComponentActivity() {
                             setShutterBackgroundColor(android.graphics.Color.BLACK)
                         }
                     }, update = { it.player = exo }, modifier = Modifier.fillMaxSize())
+                    timelineFrame.overlays.forEach { overlayFrame ->
+                        if (overlayFrame.layer.sourceUri == overlayImageUri && overlayBitmap != null) {
+                            Image(
+                                bitmap = overlayBitmap!!.asImageBitmap(),
+                                contentDescription = "Timed image overlay",
+                                modifier = Modifier.align(Alignment.BottomEnd)
+                                    .fillMaxWidth(overlayFrame.layer.transform.scaleX.coerceIn(0.1f, 0.9f))
+                                    .aspectRatio(overlayBitmap!!.width.toFloat() / overlayBitmap!!.height.coerceAtLeast(1)),
+                                contentScale = ContentScale.Fit,
+                                alpha = overlayFrame.opacity
+                            )
+                        }
+                    }
                     timelineFrame.text.forEach { textFrame ->
                         val layer = textFrame.layer
                         Text(
@@ -1733,6 +1780,24 @@ class MainActivity : ComponentActivity() {
                         Box(Modifier.width(66.dp).fillMaxSize().clip(RoundedCornerShape(5.dp))
                             .background(Color(0xFF252A33)).clickable { picker.launch(arrayOf("video/*")) },
                             contentAlignment = Alignment.Center) { Text("+", color = Color(0xFF21D4A2), fontSize = 26.sp) }
+                    }
+                }
+                editorProject.videoTracks.drop(1).forEachIndexed { trackOffset, track ->
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp).height(32.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("V${trackOffset + 2}", color = Color(0xFFB7A2EA), fontSize = 9.sp,
+                            modifier = Modifier.width(34.dp))
+                        Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            track.forEach { pipClip ->
+                                Text(
+                                    "${timeText(pipClip.timelineStartMs)} · ${pipClip.sourceUri.substringAfterLast('/').take(14)}",
+                                    color = Color(0xFFD5C8F3), fontSize = 9.sp,
+                                    modifier = Modifier.clip(RoundedCornerShape(4.dp))
+                                        .background(Color(0xFF302747)).padding(horizontal = 7.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
                     }
                 }
                 Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
@@ -1859,6 +1924,12 @@ class MainActivity : ComponentActivity() {
                             ToolAction("Trim reset", selected != null) { selected?.let { trimSelected(0L, it.durationMs) } }
                             ToolAction(if (selected?.muted == true) "Unmute" else "Mute", selected != null) { setSelectedMuted(selected?.muted != true) }
                             ToolAction("Extract audio", selected != null && selected?.isImage == false) { addSelectedClipAudioTrack() }
+                            ToolAction("＋ PIP copy", selected != null && selected?.isImage == false) { duplicateSelectedAsPip() }
+                            ToolAction("Clear PIP", editorProject.videoTracks.drop(1).any { it.isNotEmpty() }) { clearPipTracks() }
+                            ToolAction("Dissolve", selected != null && selectedClip < clipState.lastIndex) {
+                                setSelectedTransition(TransitionKind.DISSOLVE, 500L)
+                            }
+                            ToolAction("No transition", selected != null) { setSelectedTransition(TransitionKind.NONE, 0L) }
                         }
                         if (selected != null) {
                             Text("Trim start  ·  ${timeText(draftIn)}", color = Color(0xFFB8C1CC), fontSize = 10.sp)
@@ -1937,6 +2008,35 @@ class MainActivity : ComponentActivity() {
                             ToolAction("＋ Add image", true) { overlayPicker.launch(arrayOf("image/*")) }
                             ToolAction("Remove image", overlayImageUri != null) { rememberUndo(); restoreOverlayImage(null); applySelectedPreviewEffects(); saveProject(); status = "Image overlay removed" }
                         }
+                        val activeImageLayer = editorProject.overlayLayers.firstOrNull { it.sourceUri == overlayImageUri }
+                        var draftOverlayStart by remember(activeImageLayer?.id, activeImageLayer?.timelineStartMs) {
+                            mutableStateOf((activeImageLayer?.timelineStartMs ?: 0L).toFloat())
+                        }
+                        var draftOverlayDuration by remember(activeImageLayer?.id, activeImageLayer?.durationMs) {
+                            mutableStateOf((activeImageLayer?.durationMs ?: total).coerceAtLeast(1L).toFloat())
+                        }
+                        Text("Overlay start · ${timeText(draftOverlayStart.toLong())}", color = Color(0xFFB8C1CC), fontSize = 10.sp)
+                        Slider(value = draftOverlayStart, onValueChange = { draftOverlayStart = it },
+                            onValueChangeFinished = {
+                                activeImageLayer?.let { layer ->
+                                    rememberUndo()
+                                    editorProject = TimelineEngine.moveOverlay(editorProject, layer.id,
+                                        draftOverlayStart.toLong(), draftOverlayDuration.toLong())
+                                    projectHistory.commit(editorProject)
+                                    saveProject()
+                                }
+                            }, valueRange = 0f..total.toFloat(), enabled = activeImageLayer != null)
+                        Text("Overlay duration · ${timeText(draftOverlayDuration.toLong())}", color = Color(0xFFB8C1CC), fontSize = 10.sp)
+                        Slider(value = draftOverlayDuration, onValueChange = { draftOverlayDuration = it },
+                            onValueChangeFinished = {
+                                activeImageLayer?.let { layer ->
+                                    rememberUndo()
+                                    editorProject = TimelineEngine.moveOverlay(editorProject, layer.id,
+                                        draftOverlayStart.toLong(), draftOverlayDuration.toLong())
+                                    projectHistory.commit(editorProject)
+                                    saveProject()
+                                }
+                            }, valueRange = 100f..total.toFloat().coerceAtLeast(100f), enabled = activeImageLayer != null)
                         var draftOverlayScale by remember(overlayImageUri, overlayScale) { mutableStateOf(overlayScale) }
                         var draftOverlayAlpha by remember(overlayImageUri, overlayAlpha) { mutableStateOf(overlayAlpha) }
                         Text("Overlay size · ${(draftOverlayScale * 100).toInt()}%", color = Color(0xFFB8C1CC), fontSize = 10.sp)
