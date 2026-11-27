@@ -43,14 +43,14 @@ jobs:
         run: |
           echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/proeditstudio-release.jks"
           export ANDROID_KEYSTORE_PATH="$RUNNER_TEMP/proeditstudio-release.jks"
-          gradle --no-daemon assembleRelease
+          gradle --no-daemon testReleaseUnitTest assembleRelease
           mkdir -p build/distribution
           cp app/build/outputs/apk/release/app-release.apk build/distribution/ProEditStudio-update.apk
 
       - name: Build development APK (signing secrets not configured)
         if: ${{ env.ANDROID_KEYSTORE_BASE64 == '' || env.ANDROID_KEYSTORE_PASSWORD == '' || env.ANDROID_KEY_ALIAS == '' || env.ANDROID_KEY_PASSWORD == '' }}
         run: |
-          gradle --no-daemon assembleDebug
+          gradle --no-daemon testDebugUnitTest assembleDebug
           mkdir -p build/distribution
           cp app/build/outputs/apk/debug/app-debug.apk build/distribution/ProEditStudio-debug-only.apk
 
