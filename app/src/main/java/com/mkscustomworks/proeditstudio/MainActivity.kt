@@ -1276,6 +1276,13 @@ class MainActivity : ComponentActivity() {
                             if (!fadeOutUndoRecorded) { rememberUndo(); fadeOutUndoRecorded = true }
                             if (index in audioTrackFadeOutMs.indices) audioTrackFadeOutMs[index] = value.toLong()
                         }, onValueChangeFinished = { fadeOutUndoRecorded = false; saveProject() }, valueRange = 0f..5_000f, modifier = Modifier.height(20.dp))
+                        ToolAction(if (audioTrackLooping.getOrNull(index) == true) "Loop: on" else "Loop: off", true) {
+                            rememberUndo()
+                            val nextLoop = audioTrackLooping.getOrNull(index) != true
+                            if (index in audioTrackLooping.indices) audioTrackLooping[index] = nextLoop
+                            audioPlayers.getOrNull(index)?.repeatMode = if (nextLoop) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+                            saveProject()
+                        }
                     }
                 }
             }
