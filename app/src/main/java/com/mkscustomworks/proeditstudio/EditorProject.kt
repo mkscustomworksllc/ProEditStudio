@@ -71,7 +71,7 @@ data class VideoClip(
     val sourceLengthMs: Long get() = (sourceOutMs - sourceInMs).coerceAtLeast(0L)
 
     /** Speed-point timeMs values are source-time offsets from this clip's sourceInMs. */
-    private fun speedAtSourceOffset(offsetMs: Long): Float =
+    fun speedAtSourceOffset(offsetMs: Long): Float =
         speedPoints.filter { it.timeMs <= offsetMs }.maxByOrNull { it.timeMs }?.multiplier
             ?.coerceIn(0.1f, 8f)
             ?: speedPoints.minByOrNull { it.timeMs }?.multiplier?.coerceIn(0.1f, 8f)
