@@ -638,9 +638,20 @@ class MainActivity : ComponentActivity() {
         val audioTracks = if (primaryAudio.isEmpty()) editorProject.audioTracks.drop(1)
             else listOf(primaryAudio) + editorProject.audioTracks.drop(1)
         val textLayers = if (overlayText.isBlank()) editorProject.textLayers
-            else listOf(TextLayer(text = overlayText, timelineStartMs = 0L,
-                durationMs = maxOf(cursor, 1L), fontSizeSp = overlayTextSizeSp,
-                colorArgb = overlayTextColor)) + editorProject.textLayers.drop(1)
+            else {
+                val existing = editorProject.textLayers.firstOrNull { it.text == overlayText }
+                val updated = TextLayer(
+                    id = existing?.id ?: java.util.UUID.randomUUID().toString(),
+                    text = overlayText,
+                    timelineStartMs = existing?.timelineStartMs ?: 0L,
+                    durationMs = (existing?.durationMs ?: maxOf(cursor, 1L)).coerceAtLeast(1L),
+                    fontSizeSp = overlayTextSizeSp,
+                    colorArgb = overlayTextColor,
+                    transform = existing?.transform ?: Transform2D(),
+                    opacityKeyframes = existing?.opacityKeyframes.orEmpty()
+                )
+                listOf(updated) + editorProject.textLayers.filterNot { it.id == existing?.id }
+            }
         val overlayLayers = overlayImageUri?.let { uri ->
             listOf(OverlayLayer(sourceUri = uri, timelineStartMs = 0L, durationMs = maxOf(cursor, 1L),
                 transform = Transform2D(scaleX = overlayScale, scaleY = overlayScale, opacity = overlayAlpha))) +
@@ -1351,6 +1362,9 @@ class MainActivity : ComponentActivity() {
             }
         }
         val selected = clipState.getOrNull(selectedClip)
+        val timelineFrame = remember(editorProject, playhead) {
+            TimelineRenderPlanner.at(editorProject, playhead)
+        }
         LaunchedEffect(selected?.id, selected?.speed) { exo.setPlaybackSpeed(selected?.speed ?: 1f) }
         val total = clipState.sumOf { it.lengthMs }.coerceAtLeast(1L)
         var activeTool by remember { mutableStateOf("Edit") }
@@ -1406,14 +1420,15 @@ class MainActivity : ComponentActivity() {
                             setShutterBackgroundColor(android.graphics.Color.BLACK)
                         }
                     }, update = { it.player = exo }, modifier = Modifier.fillMaxSize())
-                    if (overlayText.isNotBlank()) {
+                    timelineFrame.text.forEach { textFrame ->
+                        val layer = textFrame.layer
                         Text(
-                            text = overlayText,
-                            color = Color(overlayTextColor),
-                            fontSize = overlayTextSizeSp.sp,
+                            text = layer.text,
+                            color = Color(layer.colorArgb).copy(alpha = textFrame.opacity),
+                            fontSize = layer.fontSizeSp.sp,
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier.align(Alignment.Center)
-                                .background(Color(0x55000000), RoundedCornerShape(5.dp))
+                                .background(Color(layer.backgroundArgb ?: 0x55000000).copy(alpha = textFrame.opacity), RoundedCornerShape(5.dp))
                                 .padding(horizontal = 12.dp, vertical = 6.dp)
                         )
                     }
@@ -1656,6 +1671,35 @@ class MainActivity : ComponentActivity() {
                         OutlinedTextField(value = overlayText, onValueChange = { if (it != overlayText) rememberUndo(); overlayText = it; saveProject() },
                             modifier = Modifier.fillMaxWidth(), label = { Text("Text overlay") },
                             singleLine = true, shape = RoundedCornerShape(9.dp))
+                        val activeTextLayer = editorProject.textLayers.firstOrNull { it.text == overlayText }
+                        var draftTextStart by remember(activeTextLayer?.id, activeTextLayer?.timelineStartMs) {
+                            mutableStateOf((activeTextLayer?.timelineStartMs ?: 0L).toFloat())
+                        }
+                        var draftTextDuration by remember(activeTextLayer?.id, activeTextLayer?.durationMs) {
+                            mutableStateOf((activeTextLayer?.durationMs ?: total).coerceAtLeast(1L).toFloat())
+                        }
+                        Text("Text start · ${timeText(draftTextStart.toLong())}", color = Color(0xFFB8C1CC), fontSize = 10.sp)
+                        Slider(value = draftTextStart, onValueChange = { draftTextStart = it },
+                            onValueChangeFinished = {
+                                activeTextLayer?.let { layer ->
+                                    rememberUndo()
+                                    editorProject = TimelineEngine.moveText(editorProject, layer.id,
+                                        draftTextStart.toLong(), draftTextDuration.toLong())
+                                    projectHistory.commit(editorProject)
+                                    saveProject()
+                                }
+                            }, valueRange = 0f..total.toFloat(), enabled = activeTextLayer != null)
+                        Text("Text duration · ${timeText(draftTextDuration.toLong())}", color = Color(0xFFB8C1CC), fontSize = 10.sp)
+                        Slider(value = draftTextDuration, onValueChange = { draftTextDuration = it },
+                            onValueChangeFinished = {
+                                activeTextLayer?.let { layer ->
+                                    rememberUndo()
+                                    editorProject = TimelineEngine.moveText(editorProject, layer.id,
+                                        draftTextStart.toLong(), draftTextDuration.toLong())
+                                    projectHistory.commit(editorProject)
+                                    saveProject()
+                                }
+                            }, valueRange = 100f..total.toFloat().coerceAtLeast(100f), enabled = activeTextLayer != null)
                         Text("Text size · ${overlayTextSizeSp.toInt()} sp", color = Color(0xFFB8C1CC), fontSize = 10.sp)
                         var draftTextSize by remember(overlayTextSizeSp) { mutableStateOf(overlayTextSizeSp) }
                         Slider(value = draftTextSize, onValueChange = { draftTextSize = it }, onValueChangeFinished = {
