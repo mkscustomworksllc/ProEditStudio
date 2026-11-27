@@ -67,6 +67,20 @@ class TimelineEngineTest {
         val result = changed.videoTracks.first().first()
         assertEquals(8f, result.speedPoints.single().multiplier, 0.001f)
         assertEquals(10_000L, result.sourceLengthMs)
+        assertEquals(1_250L, result.timelineLengthMs)
+    }
+
+    @Test fun speedChangesTimelineDurationAndSplitMapsBackToSourceTime() {
+        val original = projectWithTwoClips()
+        val first = original.videoTracks.first().first()
+        val sped = TimelineEngine.setSpeed(original, first.id, 2f)
+        assertEquals(5_000L, sped.videoTracks.first().first().timelineLengthMs)
+        val split = TimelineEngine.splitVideo(sped, first.id, 2_500L)
+        val clips = split.videoTracks.first()
+        assertEquals(5_000L, clips[0].sourceOutMs)
+        assertEquals(5_000L, clips[1].sourceInMs)
+        assertEquals(2_500L, clips[1].timelineStartMs)
+        assertEquals(2_500L, clips[1].timelineLengthMs)
     }
 
     @Test fun projectHistoryUndoesAndRedoesTimelineEdits() {
