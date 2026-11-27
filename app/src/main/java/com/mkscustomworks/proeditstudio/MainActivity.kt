@@ -6,6 +6,8 @@ import android.view.DragEvent
 import android.content.ContentValues
 import android.content.Intent
 import android.graphics.Color
+import android.graphics.Canvas
+import android.graphics.Paint
 import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
 import android.text.SpannableString
@@ -38,6 +40,8 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.OverlayEffect
+import androidx.media3.effect.CanvasOverlay
+import androidx.media3.effect.OverlaySettings
 import androidx.media3.effect.TextOverlay
 import androidx.media3.transformer.Effects
 import androidx.media3.transformer.Composition
@@ -93,6 +97,24 @@ class MainActivity : Activity() {
     private var trimEndMs = 0L
     private var isScrubbing = false
     private var lastTimelineLabelUpdateMs = 0L
+
+    private class FadeToBlackOverlay(
+        private val clipDurationUs: Long,
+        private val fadeOut: Boolean,
+        private val fadeDurationUs: Long = 450_000L
+    ) : CanvasOverlay(true) {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK }
+        override fun onDraw(canvas: Canvas, presentationTimeUs: Long) {
+            val alphaFraction = if (fadeOut) {
+                val fadeStartUs = (clipDurationUs - fadeDurationUs).coerceAtLeast(0L)
+                ((presentationTimeUs - fadeStartUs).toFloat() / fadeDurationUs).coerceIn(0f, 1f)
+            } else {
+                (1f - presentationTimeUs.toFloat() / fadeDurationUs).coerceIn(0f, 1f)
+            }
+            paint.alpha = (alphaFraction * 255f).toInt()
+            canvas.drawRect(0f, 0f, canvas.width.toFloat(), canvas.height.toFloat(), paint)
+        }
+    }
     private var transformer: Transformer? = null
     private val handler = Handler(Looper.getMainLooper())
     // Decode timeline previews off the UI thread and keep only small, reusable frames in memory.
@@ -619,20 +641,20 @@ class MainActivity : Activity() {
     }
 
     private fun chooseTransition(boundary: Int) {
-        val choices = arrayOf("None", "Fade", "Dissolve", "Blur", "Wipe")
+        val choices = arrayOf("None", "Fade through black")
         android.app.AlertDialog.Builder(this)
             .setTitle("Transition between clips ${boundary + 1} and ${boundary + 2}")
             .setItems(choices) { _, which ->
                 val choice = choices[which]
-                if (choice == "None") transitionTypes.remove(boundary) else transitionTypes[boundary] = choice
+                if (choice == "None") transitionTypes.remove(boundary) else transitionTypes[boundary] = "Fade"
                 transitionFadeBoundary = -1
                 playerView.animate().cancel()
                 playerView.alpha = 1f
                 refreshClipList()
                 val message = when (choice) {
                     "None" -> "Transition removed."
-                    "Fade" -> "Fade-through-black preview enabled."
-                    else -> "$choice selected. Its transition renderer is not implemented yet."
+                    "Fade through black" -> "Fade-through-black transition applied to preview and export."
+                    else -> "Transition removed."
                 }
                 Toast.makeText(this, message, Toast.LENGTH_LONG).show()
             }.show()
@@ -640,7 +662,6 @@ class MainActivity : Activity() {
 
     private fun rebuildPlaylist() {
         val exo = player ?: return
-        transitionTypes.clear()
         transitionFadeBoundary = -1
         exo.setMediaItems(buildClippedMediaItems())
         exo.prepare()
@@ -909,12 +930,21 @@ class MainActivity : Activity() {
                 MediaItem.Builder().setUri(clipUri).setClippingConfiguration(clipping).build()
             } else MediaItem.fromUri(clipUri)
             val itemBuilder = EditedMediaItem.Builder(media)
+            val overlays = mutableListOf<androidx.media3.effect.TextureOverlay>()
             if (overlayText.isNotBlank()) {
                 val styled = SpannableString(overlayText)
                 styled.setSpan(ForegroundColorSpan(Color.WHITE), 0, styled.length, SpannableString.SPAN_EXCLUSIVE_EXCLUSIVE)
-                val overlay = TextOverlay.createStaticTextOverlay(styled)
-                itemBuilder.setEffects(Effects(listOf(), listOf(OverlayEffect(listOf(overlay)))))
+                overlays.add(TextOverlay.createStaticTextOverlay(styled))
             }
+            val clipDurationMs = if (end > start) end - start else (clipSourceDurationMs.getOrNull(index) ?: -1L) - start
+            val clipDurationUs = clipDurationMs.coerceAtLeast(0L) * 1000L
+            if (clipDurationUs > 0L && index < clipUris.lastIndex && transitionTypes[index] == "Fade") {
+                overlays.add(FadeToBlackOverlay(clipDurationUs, fadeOut = true))
+            }
+            if (index > 0 && transitionTypes[index - 1] == "Fade") {
+                overlays.add(FadeToBlackOverlay(clipDurationUs, fadeOut = false))
+            }
+            if (overlays.isNotEmpty()) itemBuilder.setEffects(Effects(listOf(), listOf(OverlayEffect(overlays))))
             itemBuilder.build()
         }
         @Suppress("DEPRECATION")
@@ -1010,15 +1040,24 @@ class MainActivity : Activity() {
     }
 
     private fun splitSelectedClip() {
-        val i = selectedClipIndex
         val exo = player
-        if (i !in clipUris.indices || exo == null) return
-        if (exo.playbackState != Player.STATE_READY || exo.currentMediaItemIndex != i) {
-            Toast.makeText(this, "Select the clip, position the playhead inside it, and wait for its preview to load.", Toast.LENGTH_LONG).show()
-            return
+        if (exo == null || !::timelineScroll.isInitialized || !::timelineViewport.isInitialized || timelineViewport.width <= 0) return
+        val contentX = (timelineScroll.scrollX + timelineViewport.width / 2f)
+            .coerceIn(0f, timelineContent.width.toFloat())
+        val projectPosition = timelinePositionForX(contentX)
+        var elapsed = 0L
+        var i = -1
+        for (candidate in clipUris.indices) {
+            val candidateStart = clipStartMs[candidate]
+            val candidateEnd = clipEndMs[candidate].takeIf { it > candidateStart }
+                ?: clipSourceDurationMs.getOrNull(candidate)?.takeIf { it > candidateStart } ?: -1L
+            if (candidateEnd <= candidateStart) continue
+            val candidateLength = candidateEnd - candidateStart
+            if (projectPosition < elapsed + candidateLength || candidate == clipUris.lastIndex) { i = candidate; break }
+            elapsed += candidateLength
         }
-        // ExoPlayer reports position relative to the trimmed media item. Convert it back to
-        // the original source time so both new pieces retain the correct source in/out points.
+        if (i !in clipUris.indices) { Toast.makeText(this, "Wait for the timeline to finish loading, then split again.", Toast.LENGTH_SHORT).show(); return }
+        selectedClipIndex = i
         val start = clipStartMs[i]
         val sourceDuration = clipSourceDurationMs.getOrNull(i)?.takeIf { it > 0L } ?: -1L
         val end = clipEndMs[i].takeIf { it > 0L } ?: sourceDuration
@@ -1026,11 +1065,14 @@ class MainActivity : Activity() {
             Toast.makeText(this, "The clip duration is not ready yet. Wait for the project to finish loading.", Toast.LENGTH_LONG).show()
             return
         }
-        val splitAt = (start + exo.currentPosition).coerceIn(start, end)
+        val splitAt = (start + (projectPosition - elapsed).coerceAtLeast(0L)).coerceIn(start, end)
         if (splitAt <= start + 100L || splitAt >= end - 100L) {
             Toast.makeText(this, "Place the playhead inside the clip, away from its edges, then split.", Toast.LENGTH_LONG).show()
             return
         }
+        val shiftedTransitions = transitionTypes.toMap()
+        transitionTypes.clear()
+        shiftedTransitions.forEach { (boundary, type) -> transitionTypes[if (boundary >= i) boundary + 1 else boundary] = type }
         val uri = clipUris[i]
         val leftDuration = splitAt - start
         val rightDuration = end - splitAt
@@ -1063,6 +1105,9 @@ class MainActivity : Activity() {
                 .put("end", clipEndMs.getOrNull(i) ?: -1L).put("duration", clipSourceDurationMs.getOrNull(i) ?: -1L))
         }
         project.put("clips", clips)
+        val transitions = JSONObject()
+        transitionTypes.forEach { (boundary, type) -> transitions.put(boundary.toString(), type) }
+        project.put("transitions", transitions)
         getSharedPreferences("editor_projects", MODE_PRIVATE).edit().putString("last_project", project.toString()).apply()
     }
 
@@ -1078,6 +1123,18 @@ class MainActivity : Activity() {
             }
             if (uris.isEmpty()) return
             openEditor(uris)
+            transitionTypes.clear()
+            val savedTransitions = project.optJSONObject("transitions")
+            if (savedTransitions != null) {
+                val keys = savedTransitions.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    val boundary = key.toIntOrNull()
+                    if (boundary != null && boundary in 0 until (uris.size - 1) && savedTransitions.optString(key) == "Fade") {
+                        transitionTypes[boundary] = "Fade"
+                    }
+                }
+            }
             overlayText = project.optString("overlayText", "")
             clipStartMs.clear(); clipStartMs.addAll(starts)
             clipEndMs.clear(); clipEndMs.addAll(ends)
