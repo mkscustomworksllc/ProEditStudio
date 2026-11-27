@@ -93,9 +93,9 @@ private data class EditClip(
     val durationMs: Long,
     val inMs: Long = 0L,
     val outMs: Long = durationMs,
-    val id: Long = System.nanoTime()
+    val id: Long = System.nanoTime(),
+    val speed: Float = 1f
 ) {
-    val speed: Float = 1f,
     val lengthMs: Long get() = ((outMs - inMs).coerceAtLeast(0L) / speed.coerceIn(0.25f, 4f)).toLong()
 }
 
