@@ -15,6 +15,7 @@ data class VideoLayerFrame(
     val clip: VideoClip,
     val sourcePositionMs: Long,
     val opacity: Float,
+    val transform: Transform2D,
     val transition: TransitionKind = TransitionKind.NONE,
     val transitionProgress: Float = 0f
 )
@@ -73,10 +74,21 @@ object TimelineRenderPlanner {
                         progress = incoming
                     }
                 }
+                var transform = clip.transform.copy(
+                    x = evaluate(clip.positionXKeyframes, local, clip.transform.x),
+                    y = evaluate(clip.positionYKeyframes, local, clip.transform.y),
+                    scaleX = evaluate(clip.scaleKeyframes, local, clip.transform.scaleX),
+                    scaleY = evaluate(clip.scaleKeyframes, local, clip.transform.scaleY),
+                    rotationDegrees = evaluate(clip.rotationKeyframes, local, clip.transform.rotationDegrees),
+                    opacity = opacity.coerceIn(0f, 1f)
+                )
+                if (trackIndex > 0 && clip.transform == Transform2D()) {
+                    transform = transform.copy(x = 0.62f, y = -0.62f, scaleX = 0.34f, scaleY = 0.34f)
+                }
                 video += VideoLayerFrame(
                     trackIndex, clip,
                     if (clip.reverse) clip.sourceOutMs - sourceOffset else clip.sourceInMs + sourceOffset,
-                    opacity.coerceIn(0f, 1f), transition, progress
+                    opacity.coerceIn(0f, 1f), transform, transition, progress
                 )
             }
         }
