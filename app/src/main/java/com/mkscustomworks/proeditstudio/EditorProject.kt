@@ -167,6 +167,8 @@ data class OverlayLayer(
     val opacityKeyframes: List<Keyframe<Float>> = emptyList()
 )
 
+data class TimelineMarker(val id: String = UUID.randomUUID().toString(), val positionMs: Long, val label: String = "Marker", val colorArgb: Int = -1)
+
 data class ExportSettings(
     val resolution: ExportResolution = ExportResolution.SOURCE,
     val frameRate: Int = 30,
@@ -185,6 +187,7 @@ data class EditorProject(
     val audioTracks: List<List<AudioClip>> = emptyList(),
     val textLayers: List<TextLayer> = emptyList(),
     val overlayLayers: List<OverlayLayer> = emptyList(),
+    val markers: List<TimelineMarker> = emptyList(),
     val exportSettings: ExportSettings = ExportSettings(),
     val playheadMs: Long = 0L
 ) {
