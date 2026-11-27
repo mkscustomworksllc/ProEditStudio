@@ -111,6 +111,8 @@ class MainActivity : ComponentActivity() {
     private var exportProgress by mutableStateOf(0f)
     private var overlayText by mutableStateOf("")
     private var canvasRatio by mutableStateOf("Original")
+    private var exportHeight by mutableIntStateOf(1080)
+    private var exportFps by mutableIntStateOf(30)
     private val audioTrackUris = mutableStateListOf<String>()
     private var player: ExoPlayer? = null
     private var activeTransformer: Transformer? = null
@@ -328,6 +330,8 @@ class MainActivity : ComponentActivity() {
             .putString("audio_uris", JSONArray(audioTrackUris).toString())
             .putString("audio_uri", audioTrackUris.firstOrNull())
             .putString("canvas_ratio", canvasRatio)
+            .putInt("export_height", exportHeight)
+            .putInt("export_fps", exportFps)
             .apply()
     }
 
@@ -347,6 +351,8 @@ class MainActivity : ComponentActivity() {
             preferences.getString("audio_uri", null)?.let { audioTrackUris.add(it) }
         }
         canvasRatio = preferences.getString("canvas_ratio", "Original") ?: "Original"
+        exportHeight = preferences.getInt("export_height", 1080).coerceIn(720, 1080)
+        exportFps = preferences.getInt("export_fps", 30).coerceIn(24, 60)
         val raw = preferences.getString("clips", null) ?: return
         try {
             val json = JSONArray(raw)
@@ -395,7 +401,7 @@ class MainActivity : ComponentActivity() {
             val videoEffects = mutableListOf<androidx.media3.common.Effect>()
             // Normalize large source videos before encoding. Qualcomm mobile encoders commonly
             // reject 8K HEVC configurations; a 1080-line output keeps exports broadly compatible.
-            videoEffects.add(androidx.media3.effect.Presentation.createForHeight(1080))
+            videoEffects.add(androidx.media3.effect.Presentation.createForHeight(exportHeight))
             val ratio = when (canvasRatio) {
                 "16:9" -> 16f / 9f
                 "9:16" -> 9f / 16f
@@ -413,7 +419,7 @@ class MainActivity : ComponentActivity() {
                 val overlay = androidx.media3.effect.TextOverlay.createStaticTextOverlay(styled)
                 videoEffects.add(androidx.media3.effect.OverlayEffect(listOf(overlay)))
             }
-            if (clip.isImage) builder.setFrameRate(30)
+            builder.setFrameRate(exportFps)
             builder.setEffects(androidx.media3.transformer.Effects(emptyList(), videoEffects))
             builder.build()
         }
@@ -730,7 +736,7 @@ class MainActivity : ComponentActivity() {
             Column(Modifier.fillMaxWidth().background(Color(0xFF0D0F14)).padding(top = 8.dp)) {
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    listOf("Edit", "Audio", "Text", "Speed", "Adjust", "Canvas").forEach { tool ->
+                    listOf("Edit", "Audio", "Text", "Speed", "Adjust", "Canvas", "Export").forEach { tool ->
                         val active = activeTool == tool
                         Text(tool, color = if (active) Color(0xFF21D4A2) else Color(0xFFB5BBC5),
                             fontSize = 12.sp, fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
@@ -781,6 +787,21 @@ class MainActivity : ComponentActivity() {
                     }
                     "Adjust" -> Text("Color adjustment controls are not connected yet", color = Color(0xFF9BA3AF), fontSize = 11.sp,
                         modifier = Modifier.padding(14.dp))
+                    "Export" -> Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
+                        Text("Export resolution · ${exportHeight}p", color = Color.White, fontSize = 12.sp)
+                        Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                            listOf(720, 1080).forEach { height ->
+                                ToolAction("${height}p", true) { exportHeight = height; saveProject(); status = "Export resolution set to ${height}p" }
+                            }
+                        }
+                        Text("Frame rate · ${exportFps} fps", color = Color.White, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                            listOf(24, 30, 60).forEach { fps ->
+                                ToolAction("${fps} fps", true) { exportFps = fps; saveProject(); status = "Export frame rate set to ${fps} fps" }
+                            }
+                        }
+                        Text("H.264 MP4 · local export · 720p/1080p compatibility presets", color = Color(0xFF8993A1), fontSize = 10.sp)
+                    }
                     "Canvas" -> Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
                         Text("Canvas aspect ratio  ·  $canvasRatio", color = Color.White, fontSize = 12.sp)
                         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
