@@ -3,6 +3,7 @@ package com.mkscustomworks.proeditstudio
 import android.content.ContentValues
 import android.content.Intent
 import android.media.MediaMetadataRetriever
+import android.media.MediaRecorder
 import android.net.Uri
 import android.os.Bundle
 import android.os.Environment
@@ -136,6 +137,16 @@ class MainActivity : ComponentActivity() {
     private var player: ExoPlayer? = null
     private var activeTransformer: Transformer? = null
     private var activeExportFile: File? = null
+    private var voiceRecorder: MediaRecorder? = null
+    private var voiceoverFile: File? = null
+    private var isRecordingVoiceover by mutableStateOf(false)
+
+    override fun onDestroy() {
+        try { voiceRecorder?.stop() } catch (_: Exception) { }
+        try { voiceRecorder?.release() } catch (_: Exception) { }
+        voiceRecorder = null
+        super.onDestroy()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -618,6 +629,56 @@ class MainActivity : ComponentActivity() {
         status = "Project could not be opened"
     }
 
+    private fun startVoiceover() {
+        if (isRecordingVoiceover) return
+        val output = File(cacheDir, "voiceover_${System.currentTimeMillis()}.m4a")
+        try {
+            val recorder = MediaRecorder()
+            recorder.setAudioSource(MediaRecorder.AudioSource.MIC)
+            recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+            recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+            recorder.setAudioEncodingBitRate(128_000)
+            recorder.setAudioSamplingRate(44_100)
+            recorder.setOutputFile(output.absolutePath)
+            recorder.prepare()
+            recorder.start()
+            voiceRecorder = recorder
+            voiceoverFile = output
+            isRecordingVoiceover = true
+            status = "Recording voiceover…"
+        } catch (error: Exception) {
+            try { voiceRecorder?.release() } catch (_: Exception) { }
+            voiceRecorder = null
+            output.delete()
+            status = "Could not start voiceover: ${error.message}"
+        }
+    }
+
+    private fun stopVoiceover() {
+        val recorder = voiceRecorder ?: return
+        try {
+            recorder.stop()
+            status = "Voiceover recorded"
+        } catch (error: Exception) {
+            status = "Voiceover recording was too short or failed"
+        } finally {
+            try { recorder.release() } catch (_: Exception) { }
+            voiceRecorder = null
+            isRecordingVoiceover = false
+        }
+        val output = voiceoverFile
+        voiceoverFile = null
+        if (output != null && output.exists() && output.length() > 1_000L) {
+            val uri = Uri.fromFile(output).toString()
+            audioTrackUris.add(uri)
+            audioTrackVolumes.add(1f)
+            audioTrackFadeInMs.add(0L)
+            audioTrackFadeOutMs.add(0L)
+            saveProject()
+            status = "Voiceover added as a new audio track"
+        } else output?.delete()
+    }
+
     private fun cancelExport() {
         val transformer = activeTransformer ?: return
         try {
@@ -785,6 +846,9 @@ class MainActivity : ComponentActivity() {
         val context = LocalContext.current
         val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
             if (uris.isNotEmpty()) addVideos(uris)
+        }
+        val microphonePermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (granted) startVoiceover() else status = "Microphone permission is required for voiceover"
         }
         val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             if (uri != null) {
@@ -1089,6 +1153,9 @@ class MainActivity : ComponentActivity() {
                     "Audio" -> Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(8.dp),
                         horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                         ToolAction("＋ Add audio", true) { audioPicker.launch(arrayOf("audio/*")) }
+                        ToolAction(if (isRecordingVoiceover) "Stop voiceover" else "Record voiceover", true) {
+                            if (isRecordingVoiceover) stopVoiceover() else microphonePermission.launch(android.Manifest.permission.RECORD_AUDIO)
+                        }
                         ToolAction("Remove last", audioTrackUris.isNotEmpty()) { audioTrackUris.removeAt(audioTrackUris.lastIndex); if (audioTrackVolumes.isNotEmpty()) audioTrackVolumes.removeAt(audioTrackVolumes.lastIndex); if (audioTrackFadeInMs.isNotEmpty()) audioTrackFadeInMs.removeAt(audioTrackFadeInMs.lastIndex); if (audioTrackFadeOutMs.isNotEmpty()) audioTrackFadeOutMs.removeAt(audioTrackFadeOutMs.lastIndex); saveProject(); status = "Audio track removed" }
                         ToolAction("Remove all", audioTrackUris.isNotEmpty()) { audioTrackUris.clear(); audioTrackVolumes.clear(); audioTrackFadeInMs.clear(); audioTrackFadeOutMs.clear(); saveProject(); status = "All audio tracks removed" }
                     }
@@ -1159,6 +1226,7 @@ class MainActivity : ComponentActivity() {
                         Text("Aspect ratio is applied during export with center crop. Preview canvas framing and background controls are still pending.", color = Color(0xFF8993A1), fontSize = 10.sp)
                     }
                 }
+                if (isRecordingVoiceover) Text("● Recording voiceover · tap Stop voiceover when finished", color = Color(0xFFFF7373), fontSize = 10.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 3.dp))
                 if (exporting) {
                     androidx.compose.material3.LinearProgressIndicator(
                         progress = { exportProgress },
