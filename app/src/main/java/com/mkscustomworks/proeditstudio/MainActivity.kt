@@ -105,7 +105,8 @@ private data class EditClip(
     val rotationDegrees: Float = 0f,
     val brightness: Float = 0f,
     val contrast: Float = 0f,
-    val scale: Float = 1f
+    val scale: Float = 1f,
+    val muted: Boolean = false
 ) {
     val lengthMs: Long get() = ((outMs - inMs).coerceAtLeast(0L) / speed.coerceIn(0.25f, 4f)).toLong()
 }
@@ -235,6 +236,7 @@ class MainActivity : ComponentActivity() {
         }
         val target = index.coerceIn(0, items.lastIndex)
         p.setVideoEffects(videoEffectsFor(clipState[target]))
+        p.volume = if (clipState[target].muted) 0f else 1f
         p.setMediaItems(items, target, localPositionMs.coerceAtLeast(0L))
         p.prepare()
         if (autoPlay) p.play() else p.pause()
@@ -289,6 +291,29 @@ class MainActivity : ComponentActivity() {
         applySelectedPreviewEffects()
         saveProject()
         status = "Clip rotation set to ${rotation.toInt()}°"
+    }
+
+    private fun setSelectedMuted(muted: Boolean) {
+        if (selectedClip !in clipState.indices) return
+        if (clipState[selectedClip].muted == muted) return
+        rememberUndo()
+        clipState[selectedClip] = clipState[selectedClip].copy(muted = muted)
+        player?.volume = if (muted) 0f else 1f
+        saveProject()
+        status = if (muted) "Original clip audio muted" else "Original clip audio enabled"
+    }
+
+    private fun addSelectedClipAudioTrack() {
+        val clip = clipState.getOrNull(selectedClip) ?: return
+        if (!audioTrackUris.contains(clip.uri)) {
+            audioTrackUris.add(clip.uri)
+            audioTrackVolumes.add(1f)
+            audioTrackFadeInMs.add(0L)
+            audioTrackFadeOutMs.add(0L)
+        }
+        setSelectedMuted(true)
+        saveProject()
+        status = "Clip audio added as a separate editable track"
     }
 
     private fun setSelectedScale(scale: Float) {
@@ -405,7 +430,7 @@ class MainActivity : ComponentActivity() {
         val json = JSONArray()
         clipState.forEach { clip ->
             json.put(JSONObject().put("uri", clip.uri).put("duration", clip.durationMs)
-                .put("in", clip.inMs).put("out", clip.outMs).put("speed", clip.speed).put("id", clip.id).put("image", clip.isImage).put("rotation", clip.rotationDegrees).put("brightness", clip.brightness).put("contrast", clip.contrast).put("scale", clip.scale))
+                .put("in", clip.inMs).put("out", clip.outMs).put("speed", clip.speed).put("id", clip.id).put("image", clip.isImage).put("rotation", clip.rotationDegrees).put("brightness", clip.brightness).put("contrast", clip.contrast).put("scale", clip.scale).put("muted", clip.muted))
         }
         val preferences = getSharedPreferences("proeditstudio_project", MODE_PRIVATE)
         val snapshot = JSONObject()
@@ -506,7 +531,7 @@ class MainActivity : ComponentActivity() {
                 val item = json.getJSONObject(i)
                 val uri = item.getString("uri")
                 clipState.add(EditClip(uri, item.getLong("duration"), item.getLong("in"), item.getLong("out"), item.optLong("id", System.nanoTime()), item.optDouble("speed", 1.0).toFloat().coerceIn(0.25f, 4f), item.optBoolean("image", false), item.optDouble("rotation", 0.0).toFloat(),
-                item.optDouble("brightness", 0.0).toFloat(), item.optDouble("contrast", 0.0).toFloat(), item.optDouble("scale", 1.0).toFloat().coerceIn(0.5f, 2.5f)))
+                item.optDouble("brightness", 0.0).toFloat(), item.optDouble("contrast", 0.0).toFloat(), item.optDouble("scale", 1.0).toFloat().coerceIn(0.5f, 2.5f), item.optBoolean("muted", false)))
             }
             status = if (clipState.isEmpty()) "Import videos to start a project" else "Project restored · ${clipState.size} clips"
         } catch (_: Exception) {
@@ -536,7 +561,8 @@ class MainActivity : ComponentActivity() {
                 item.optDouble("speed", 1.0).toFloat().coerceIn(0.25f, 4f),
                 item.optBoolean("image", false), item.optDouble("rotation", 0.0).toFloat(),
                 item.optDouble("brightness", 0.0).toFloat(), item.optDouble("contrast", 0.0).toFloat(),
-                item.optDouble("scale", 1.0).toFloat().coerceIn(0.5f, 2.5f)
+                item.optDouble("scale", 1.0).toFloat().coerceIn(0.5f, 2.5f),
+                item.optBoolean("muted", false)
             ))
         }
         audioTrackUris.clear()
@@ -704,7 +730,7 @@ class MainActivity : ComponentActivity() {
             if (clip.isImage) itemBuilder.setImageDurationMs((clip.outMs - clip.inMs).coerceAtLeast(250L))
             else itemBuilder.setClippingConfiguration(MediaItem.ClippingConfiguration.Builder().setStartPositionMs(clip.inMs).setEndPositionMs(clip.outMs).build())
             val item = itemBuilder.build()
-            val builder = EditedMediaItem.Builder(item).setSpeed(object : SpeedProvider {
+            val builder = EditedMediaItem.Builder(item).setRemoveAudio(clip.muted).setSpeed(object : SpeedProvider {
                 override fun getSpeed(presentationTimeUs: Long): Float = clip.speed
                 override fun getNextSpeedChangeTimeUs(timeUs: Long): Long = C.TIME_UNSET
             })
@@ -934,6 +960,7 @@ class MainActivity : ComponentActivity() {
                     if (selectedClip != index) {
                         selectedClip = index
                         clipState.getOrNull(index)?.let { clip ->
+                            exo.volume = if (clip.muted) 0f else 1f
                             exo.setVideoEffects(videoEffectsFor(clip))
                         }
                     }
@@ -1136,6 +1163,8 @@ class MainActivity : ComponentActivity() {
                             ToolAction("Move ‹", selectedClip > 0) { moveSelected(-1) }
                             ToolAction("Move ›", selectedClip < clipState.lastIndex) { moveSelected(1) }
                             ToolAction("Trim reset", selected != null) { selected?.let { trimSelected(0L, it.durationMs) } }
+                            ToolAction(if (selected?.muted == true) "Unmute" else "Mute", selected != null) { setSelectedMuted(selected?.muted != true) }
+                            ToolAction("Extract audio", selected != null && selected?.isImage == false) { addSelectedClipAudioTrack() }
                         }
                         if (selected != null) {
                             Text("Trim start  ·  ${timeText(draftIn)}", color = Color(0xFFB8C1CC), fontSize = 10.sp)
