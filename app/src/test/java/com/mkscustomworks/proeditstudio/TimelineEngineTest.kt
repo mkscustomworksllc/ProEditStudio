@@ -188,7 +188,9 @@ class TimelineEngineTest {
         assertEquals(100L, second.markers.first().positionMs)
         val moved = TimelineEngine.moveMarker(second, first.markers.single().id, 250L)
         assertEquals(250L, moved.markers.last().positionMs)
-        assertTrue(TimelineEngine.deleteMarker(moved, first.markers.single().id).markers.isEmpty())
+        val deleted = TimelineEngine.deleteMarker(moved, first.markers.single().id)
+        assertEquals(1, deleted.markers.size)
+        assertEquals("B", deleted.markers.single().label)
     }
 
     @Test fun reverseFlagIsStoredOnTargetClipOnly() {
