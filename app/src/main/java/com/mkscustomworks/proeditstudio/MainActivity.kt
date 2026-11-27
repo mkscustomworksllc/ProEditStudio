@@ -787,9 +787,7 @@ class MainActivity : ComponentActivity() {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text("‹", color = Color.White, fontSize = 30.sp, modifier = Modifier.clickable {
-                    status = "Import more media or continue editing"
-                })
+                Text("‹", color = Color.White, fontSize = 30.sp, modifier = Modifier.clickable { openProjectManager() })
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text("ProEditStudio", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                     Text(projectName, color = Color(0xFF89909C), fontSize = 10.sp)
