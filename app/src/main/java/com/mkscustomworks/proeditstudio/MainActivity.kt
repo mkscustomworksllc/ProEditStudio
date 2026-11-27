@@ -107,7 +107,9 @@ private data class EditClip(
     val contrast: Float = 0f,
     val scale: Float = 1f,
     val muted: Boolean = false,
-    val volume: Float = 1f
+    val volume: Float = 1f,
+    val cropInset: Float = 0f,
+    val filterPreset: String = "None"
 ) {
     val lengthMs: Long get() = ((outMs - inMs).coerceAtLeast(0L) / speed.coerceIn(0.25f, 4f)).toLong()
 }
@@ -290,10 +292,18 @@ class MainActivity : ComponentActivity() {
 
     private fun videoEffectsFor(clip: EditClip): List<androidx.media3.common.Effect> {
         val effects = mutableListOf<androidx.media3.common.Effect>()
+        if (clip.cropInset > 0f) {
+            val inset = clip.cropInset.coerceIn(0f, 0.4f)
+            effects.add(androidx.media3.effect.Crop(-1f + inset, 1f - inset, -1f + inset, 1f - inset))
+        }
         if (clip.rotationDegrees != 0f || clip.scale != 1f) effects.add(androidx.media3.effect.ScaleAndRotateTransformation.Builder()
             .setRotationDegrees(clip.rotationDegrees).setScale(clip.scale, clip.scale).build())
         if (clip.brightness != 0f) effects.add(androidx.media3.effect.Brightness(clip.brightness.coerceIn(-1f, 1f)))
         if (clip.contrast != 0f) effects.add(androidx.media3.effect.Contrast(clip.contrast.coerceIn(-1f, 1f)))
+        when (clip.filterPreset) {
+            "B&W" -> effects.add(androidx.media3.effect.RgbFilter.createGrayscaleFilter())
+            "Invert" -> effects.add(androidx.media3.effect.RgbFilter.createInvertedFilter())
+        }
         overlayBitmap?.let { bitmap ->
             val settings = androidx.media3.effect.StaticOverlaySettings.Builder()
                 .setScale(overlayScale, overlayScale)
@@ -429,6 +439,29 @@ class MainActivity : ComponentActivity() {
         status = "Clip audio added as a separate editable track"
     }
 
+    private fun setSelectedCrop(inset: Float) {
+        if (selectedClip !in clipState.indices) return
+        val next = inset.coerceIn(0f, 0.4f)
+        val current = clipState[selectedClip]
+        if (current.cropInset == next) return
+        rememberUndo()
+        clipState[selectedClip] = current.copy(cropInset = next)
+        applySelectedPreviewEffects()
+        saveProject()
+        status = "Clip crop updated"
+    }
+
+    private fun setSelectedFilter(filter: String) {
+        if (selectedClip !in clipState.indices) return
+        val current = clipState[selectedClip]
+        if (current.filterPreset == filter) return
+        rememberUndo()
+        clipState[selectedClip] = current.copy(filterPreset = filter)
+        applySelectedPreviewEffects()
+        saveProject()
+        status = "Filter set to $filter"
+    }
+
     private fun setSelectedScale(scale: Float) {
         if (selectedClip !in clipState.indices) return
         val nextScale = scale.coerceIn(0.5f, 2.5f)
@@ -535,7 +568,7 @@ class MainActivity : ComponentActivity() {
         val json = JSONArray()
         clipState.forEach { clip ->
             json.put(JSONObject().put("uri", clip.uri).put("duration", clip.durationMs)
-                .put("in", clip.inMs).put("out", clip.outMs).put("speed", clip.speed).put("id", clip.id).put("image", clip.isImage).put("rotation", clip.rotationDegrees).put("brightness", clip.brightness).put("contrast", clip.contrast).put("scale", clip.scale).put("muted", clip.muted).put("clip_volume", clip.volume))
+                .put("in", clip.inMs).put("out", clip.outMs).put("speed", clip.speed).put("id", clip.id).put("image", clip.isImage).put("rotation", clip.rotationDegrees).put("brightness", clip.brightness).put("contrast", clip.contrast).put("scale", clip.scale).put("muted", clip.muted).put("clip_volume", clip.volume).put("crop_inset", clip.cropInset).put("filter", clip.filterPreset))
         }
         val preferences = getSharedPreferences("proeditstudio_project", MODE_PRIVATE)
         val snapshot = JSONObject()
@@ -651,7 +684,7 @@ class MainActivity : ComponentActivity() {
                 val item = json.getJSONObject(i)
                 val uri = item.getString("uri")
                 clipState.add(EditClip(uri, item.getLong("duration"), item.getLong("in"), item.getLong("out"), item.optLong("id", System.nanoTime()), item.optDouble("speed", 1.0).toFloat().coerceIn(0.25f, 4f), item.optBoolean("image", false), item.optDouble("rotation", 0.0).toFloat(),
-                item.optDouble("brightness", 0.0).toFloat(), item.optDouble("contrast", 0.0).toFloat(), item.optDouble("scale", 1.0).toFloat().coerceIn(0.5f, 2.5f), item.optBoolean("muted", false), item.optDouble("clip_volume", 1.0).toFloat().coerceIn(0f, 1f)))
+                item.optDouble("brightness", 0.0).toFloat(), item.optDouble("contrast", 0.0).toFloat(), item.optDouble("scale", 1.0).toFloat().coerceIn(0.5f, 2.5f), item.optBoolean("muted", false), item.optDouble("clip_volume", 1.0).toFloat().coerceIn(0f, 1f), item.optDouble("crop_inset", 0.0).toFloat().coerceIn(0f, 0.4f), item.optString("filter", "None")))
             }
             status = if (clipState.isEmpty()) "Import videos to start a project" else "Project restored · ${clipState.size} clips"
         } catch (_: Exception) {
@@ -683,7 +716,9 @@ class MainActivity : ComponentActivity() {
                 item.optDouble("brightness", 0.0).toFloat(), item.optDouble("contrast", 0.0).toFloat(),
                 item.optDouble("scale", 1.0).toFloat().coerceIn(0.5f, 2.5f),
                 item.optBoolean("muted", false),
-                item.optDouble("clip_volume", 1.0).toFloat().coerceIn(0f, 1f)
+                item.optDouble("clip_volume", 1.0).toFloat().coerceIn(0f, 1f),
+                item.optDouble("crop_inset", 0.0).toFloat().coerceIn(0f, 0.4f),
+                item.optString("filter", "None")
             ))
         }
         audioTrackUris.clear()
@@ -1451,7 +1486,16 @@ class MainActivity : ComponentActivity() {
                         Slider(value = draftBrightness, onValueChange = { draftBrightness = it }, onValueChangeFinished = { setSelectedColor(brightness = draftBrightness) }, valueRange = -1f..1f, enabled = selected != null)
                         Text("Contrast · ${String.format(Locale.US, "%.2f", selected?.contrast ?: 0f)}", color = Color(0xFFB8C1CC), fontSize = 10.sp)
                         Slider(value = draftContrast, onValueChange = { draftContrast = it }, onValueChangeFinished = { setSelectedColor(contrast = draftContrast) }, valueRange = -1f..1f, enabled = selected != null)
-                        Text("Rotation, brightness and contrast are applied to the selected clip in preview and export.", color = Color(0xFF8993A1), fontSize = 10.sp)
+                        var draftCrop by remember(selected?.id, selected?.cropInset) { mutableStateOf(selected?.cropInset ?: 0f) }
+                        Text("Crop · ${(draftCrop * 100).toInt()}%", color = Color(0xFFB8C1CC), fontSize = 10.sp)
+                        Slider(value = draftCrop, onValueChange = { draftCrop = it }, onValueChangeFinished = { setSelectedCrop(draftCrop) }, valueRange = 0f..0.4f, enabled = selected != null)
+                        Text("Filter", color = Color(0xFFB8C1CC), fontSize = 10.sp)
+                        Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                            listOf("None", "B&W", "Invert").forEach { filter ->
+                                ToolAction(filter, selected != null) { setSelectedFilter(filter) }
+                            }
+                        }
+                        Text("Rotation, zoom, crop, brightness, contrast and basic filters are applied in preview and export.", color = Color(0xFF8993A1), fontSize = 10.sp)
                     }
                     "Export" -> Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
                         Text("Export resolution · ${exportHeight}p", color = Color.White, fontSize = 12.sp)
