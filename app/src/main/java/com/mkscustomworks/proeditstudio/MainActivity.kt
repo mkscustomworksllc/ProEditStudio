@@ -658,6 +658,28 @@ class MainActivity : ComponentActivity() {
         status = "Clip speed set to ${String.format(Locale.US, "%.2f", nextSpeed)}x"
     }
 
+    private fun setSelectedSpeedRamp(multiplier: Float) {
+        val base = buildProjectModel()
+        val clip = base.videoTracks.firstOrNull()?.getOrNull(selectedClip) ?: return
+        val midpoint = (clip.sourceLengthMs / 2L).coerceAtLeast(1L)
+        rememberUndo()
+        editorProject = TimelineEngine.setSpeedPoint(base, clip.id, midpoint, multiplier.coerceIn(0.1f, 8f))
+        projectHistory.commit(editorProject)
+        saveProject()
+        status = "Custom speed ramp set · 1.0x to ${String.format(Locale.US, "%.2f", multiplier)}x"
+    }
+
+    private fun resetSelectedSpeedRamp() {
+        val base = buildProjectModel()
+        val clip = base.videoTracks.firstOrNull()?.getOrNull(selectedClip) ?: return
+        rememberUndo()
+        editorProject = TimelineEngine.setSpeed(base, clip.id, 1f)
+        projectHistory.commit(editorProject)
+        saveProject()
+        rebuildPlaylist(selectedClip, 0L)
+        status = "Speed curve reset to 1.0x"
+    }
+
     private fun trimSelected(newIn: Long? = null, newOut: Long? = null) {
         if (selectedClip !in clipState.indices) return
         val clip = clipState[selectedClip]
@@ -1676,6 +1698,10 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                     val sourceOffset = exo.currentPosition.coerceIn(0L, modelClip.sourceLengthMs)
+                    val liveSpeed = modelClip.speedAtSourceOffset(sourceOffset)
+                    if (kotlin.math.abs(exo.playbackParameters.speed - liveSpeed) > 0.01f) {
+                        exo.setPlaybackSpeed(liveSpeed)
+                    }
                     val globalPosition = modelClip.timelineStartMs + modelClip.timelineOffsetForSourceOffset(sourceOffset)
                     val timelineEnd = editorProject.videoTracks.flatten().maxOfOrNull { it.timelineEndMs } ?: globalPosition
                     if (globalPosition >= timelineEnd && exo.isPlaying) exo.pause()
@@ -2175,7 +2201,17 @@ class MainActivity : ComponentActivity() {
                                 ToolAction("${rate}x", selected != null) { setSelectedSpeed(rate) }
                             }
                         }
-                        Text("Speed applies to the selected clip in preview and export. Audio pitch is not yet pitch-corrected.", color = Color(0xFF8993A1), fontSize = 10.sp)
+                        var rampRate by remember(selectedModelClip?.id) {
+                            mutableStateOf(selectedModelClip?.speedPoints?.lastOrNull()?.multiplier ?: 2f)
+                        }
+                        Text("Custom speed curve · midpoint ${String.format(Locale.US, "%.2f", rampRate)}x", color = Color(0xFFB8C1CC), fontSize = 10.sp)
+                        Slider(value = rampRate, onValueChange = { rampRate = it }, valueRange = 0.1f..8f,
+                            enabled = selectedModelClip != null)
+                        Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                            ToolAction("Apply 2-point ramp", selectedModelClip != null) { setSelectedSpeedRamp(rampRate) }
+                            ToolAction("Reset curve", selectedModelClip != null) { resetSelectedSpeedRamp() }
+                        }
+                        Text("The ramp changes speed halfway through the source clip. Playback and export use the same source-time speed points. Pitch correction and optical-flow frame interpolation are not included.", color = Color(0xFF8993A1), fontSize = 10.sp)
                     }
                     "Adjust" -> Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
                         Text("Rotation · ${selected?.rotationDegrees?.toInt() ?: 0}°", color = Color.White, fontSize = 12.sp)
