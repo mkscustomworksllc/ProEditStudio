@@ -18,8 +18,8 @@ android {
         applicationId 'com.mkscustomworks.proeditstudio'
         minSdk 26
         targetSdk 35
-        versionCode 2
-        versionName '0.2.0'
+        versionCode (project.findProperty('ciVersionCode') ?: '2').toString().toInteger()
+        versionName "0.2.${project.findProperty('ciVersionCode') ?: '0'}"
     }
 
     signingConfigs {
