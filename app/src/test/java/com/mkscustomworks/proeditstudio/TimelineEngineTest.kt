@@ -54,7 +54,7 @@ class TimelineEngineTest {
             withAudio, audio.id, volume = 3f, muted = true, fadeInMs = 1_000L, fadeOutMs = 2_000L
         )
         val result = mixed.audioTracks.single().single()
-        assertEquals(2f, result.volume)
+        assertEquals(2f, result.volume, 0.001f)
         assertTrue(result.muted)
         assertEquals(1_000L, result.fadeInMs)
         assertEquals(2_000L, result.fadeOutMs)
@@ -63,7 +63,6 @@ class TimelineEngineTest {
     @Test fun projectHistoryUndoesAndRedoesTimelineEdits() {
         val initial = EditorProject()
         val history = ProjectHistory(initial)
-        val clip = VideoClip(sourceUri = "content://video/one", sourceDurationMs = 3_000L)
         history.commit(TimelineEngine.addAudio(initial, AudioClip(
             sourceUri = "content://audio/one", sourceDurationMs = 3_000L
         )))
@@ -73,6 +72,5 @@ class TimelineEngineTest {
         assertFalse(history.canUndo)
         history.redo()
         assertEquals(1, history.current.audioTracks.size)
-        assertEquals(3_000L, clip.sourceDurationMs)
     }
 }
