@@ -37,6 +37,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Divider
@@ -108,6 +110,11 @@ class MainActivity : ComponentActivity() {
     private val redoStates = ArrayDeque<List<EditClip>>()
     private var selectedClip by mutableIntStateOf(0)
     private var status by mutableStateOf("Import videos to start a project")
+    private var projectId by mutableStateOf(java.util.UUID.randomUUID().toString())
+    private var projectName by mutableStateOf("Untitled project")
+    private var projectNameDraft by mutableStateOf("Untitled project")
+    private var showProjectManager by mutableStateOf(false)
+    private var savedProjects by mutableStateOf(listOf<Pair<String, String>>())
     private var exporting by mutableStateOf(false)
     private var exportProgress by mutableStateOf(0f)
     private var overlayText by mutableStateOf("")
@@ -342,7 +349,31 @@ class MainActivity : ComponentActivity() {
             json.put(JSONObject().put("uri", clip.uri).put("duration", clip.durationMs)
                 .put("in", clip.inMs).put("out", clip.outMs).put("speed", clip.speed).put("id", clip.id).put("image", clip.isImage).put("rotation", clip.rotationDegrees))
         }
-        getSharedPreferences("proeditstudio_project", MODE_PRIVATE).edit()
+        val preferences = getSharedPreferences("proeditstudio_project", MODE_PRIVATE)
+        val snapshot = JSONObject()
+            .put("id", projectId)
+            .put("name", projectName)
+            .put("clips", json.toString())
+            .put("audio_uris", JSONArray(audioTrackUris).toString())
+            .put("audio_volumes", JSONArray(audioTrackVolumes).toString())
+            .put("canvas_ratio", canvasRatio)
+            .put("overlay_text", overlayText)
+            .put("text_size", overlayTextSizeSp)
+            .put("text_color", overlayTextColor)
+            .put("export_height", exportHeight)
+            .put("export_fps", exportFps)
+        val oldProjects = JSONArray(preferences.getString("projects", "[]") ?: "[]")
+        val updatedProjects = JSONArray()
+        var replaced = false
+        for (i in 0 until oldProjects.length()) {
+            val item = oldProjects.optJSONObject(i) ?: continue
+            if (item.optString("id") == projectId) {
+                updatedProjects.put(snapshot)
+                replaced = true
+            } else updatedProjects.put(item)
+        }
+        if (!replaced) updatedProjects.put(snapshot)
+        preferences.edit()
             .putString("clips", json.toString())
             .putString("audio_uris", JSONArray(audioTrackUris).toString())
             .putString("audio_volumes", JSONArray(audioTrackVolumes).toString())
@@ -353,6 +384,8 @@ class MainActivity : ComponentActivity() {
             .putInt("text_color", overlayTextColor)
             .putInt("export_height", exportHeight)
             .putInt("export_fps", exportFps)
+            .putString("active_project_id", projectId)
+            .putString("projects", updatedProjects.toString())
             .apply()
     }
 
@@ -398,6 +431,90 @@ class MainActivity : ComponentActivity() {
             clipState.clear()
             status = "Previous project could not be restored"
         }
+    }
+
+    private fun refreshProjectList() {
+        val preferences = getSharedPreferences("proeditstudio_project", MODE_PRIVATE)
+        val projects = JSONArray(preferences.getString("projects", "[]") ?: "[]")
+        savedProjects = (0 until projects.length()).mapNotNull { index ->
+            projects.optJSONObject(index)?.let { it.optString("id") to it.optString("name", "Untitled project") }
+        }.reversed()
+    }
+
+    private fun restoreProjectSnapshot(snapshot: JSONObject) {
+        projectId = snapshot.optString("id", java.util.UUID.randomUUID().toString())
+        projectName = snapshot.optString("name", "Untitled project")
+        clipState.clear()
+        val clips = JSONArray(snapshot.optString("clips", "[]"))
+        for (i in 0 until clips.length()) {
+            val item = clips.getJSONObject(i)
+            clipState.add(EditClip(
+                item.getString("uri"), item.getLong("duration"), item.getLong("in"), item.getLong("out"),
+                item.optLong("id", System.nanoTime()),
+                item.optDouble("speed", 1.0).toFloat().coerceIn(0.25f, 4f),
+                item.optBoolean("image", false), item.optDouble("rotation", 0.0).toFloat()
+            ))
+        }
+        audioTrackUris.clear()
+        val uris = JSONArray(snapshot.optString("audio_uris", "[]"))
+        for (i in 0 until uris.length()) audioTrackUris.add(uris.optString(i))
+        audioTrackVolumes.clear()
+        val volumes = JSONArray(snapshot.optString("audio_volumes", "[]"))
+        for (i in 0 until volumes.length()) audioTrackVolumes.add(volumes.optDouble(i, 1.0).toFloat().coerceIn(0f, 2f))
+        while (audioTrackVolumes.size < audioTrackUris.size) audioTrackVolumes.add(1f)
+        canvasRatio = snapshot.optString("canvas_ratio", "Original")
+        overlayText = snapshot.optString("overlay_text", "")
+        overlayTextSizeSp = snapshot.optDouble("text_size", 28.0).toFloat().coerceIn(12f, 72f)
+        overlayTextColor = snapshot.optInt("text_color", android.graphics.Color.WHITE)
+        exportHeight = snapshot.optInt("export_height", 1080).coerceIn(720, 1080)
+        exportFps = snapshot.optInt("export_fps", 30).coerceIn(24, 60)
+        selectedClip = 0
+        undoStates.clear()
+        redoStates.clear()
+        saveProject()
+        rebuildPlaylist(0, 0L)
+        status = "Project opened · $projectName"
+    }
+
+    private fun openProjectManager() {
+        saveProject()
+        refreshProjectList()
+        projectNameDraft = projectName
+        showProjectManager = true
+    }
+
+    private fun createNewProject() {
+        saveProject()
+        projectId = java.util.UUID.randomUUID().toString()
+        projectName = "Untitled project"
+        projectNameDraft = projectName
+        clipState.clear()
+        audioTrackUris.clear()
+        audioTrackVolumes.clear()
+        overlayText = ""
+        canvasRatio = "Original"
+        exportHeight = 1080
+        exportFps = 30
+        selectedClip = 0
+        undoStates.clear()
+        redoStates.clear()
+        player?.clearMediaItems()
+        saveProject()
+        refreshProjectList()
+        status = "New project created"
+    }
+
+    private fun openProjectById(id: String) {
+        val preferences = getSharedPreferences("proeditstudio_project", MODE_PRIVATE)
+        val projects = JSONArray(preferences.getString("projects", "[]") ?: "[]")
+        for (i in 0 until projects.length()) {
+            val snapshot = projects.optJSONObject(i) ?: continue
+            if (snapshot.optString("id") == id) {
+                restoreProjectSnapshot(snapshot)
+                return
+            }
+        }
+        status = "Project could not be opened"
     }
 
     private fun cancelExport() {
@@ -664,7 +781,7 @@ class MainActivity : ComponentActivity() {
                 })
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text("ProEditStudio", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                    Text("Local project", color = Color(0xFF89909C), fontSize = 10.sp)
+                    Text(projectName, color = Color(0xFF89909C), fontSize = 10.sp)
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("↶", color = if (undoStates.isNotEmpty()) Color.White else Color.DarkGray, fontSize = 22.sp,
@@ -906,6 +1023,45 @@ class MainActivity : ComponentActivity() {
                 Text(status, color = Color(0xFF9299A5), fontSize = 10.sp,
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 5.dp))
             }
+        }
+        if (showProjectManager) {
+            AlertDialog(
+                onDismissRequest = { showProjectManager = false },
+                title = { Text("Projects") },
+                text = {
+                    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+                        OutlinedTextField(
+                            value = projectNameDraft,
+                            onValueChange = { projectNameDraft = it },
+                            label = { Text("Project name") },
+                            singleLine = true
+                        )
+                        TextButton(onClick = {
+                            projectName = projectNameDraft.trim().ifBlank { "Untitled project" }
+                            saveProject()
+                            refreshProjectList()
+                            status = "Project renamed"
+                        }) { Text("Save name") }
+                        Text("Saved projects", color = Color(0xFF8993A1), fontSize = 11.sp)
+                        savedProjects.forEach { (id, name) ->
+                            Text(
+                                text = if (id == projectId) "✓  $name" else name,
+                                color = Color.White,
+                                modifier = Modifier.fillMaxWidth().clickable {
+                                    if (id != projectId) openProjectById(id)
+                                    showProjectManager = false
+                                }.padding(vertical = 9.dp)
+                            )
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { createNewProject(); showProjectManager = false }) { Text("New project") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showProjectManager = false }) { Text("Close") }
+                }
+            )
         }
     }
 
