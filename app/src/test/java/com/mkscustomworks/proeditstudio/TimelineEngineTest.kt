@@ -107,4 +107,49 @@ class TimelineEngineTest {
         history.redo()
         assertEquals(1, history.current.audioTracks.size)
     }
+
+    @Test fun speedRampChangesTimelineDurationAndSourceMapping() {
+        val clip = VideoClip(sourceUri = "content://video/ramp", sourceDurationMs = 10_000L)
+        val project = TimelineEngine.appendVideo(EditorProject(), clip)
+        val ramped = TimelineEngine.setSpeedPoint(project, clip.id, 5_000L, 2f)
+        val updated = ramped.videoTracks.flatten().single()
+        assertEquals(7_500L, updated.timelineLengthMs)
+        assertEquals(7_500L, updated.sourceOffsetForTimelineOffset(5_000L))
+    }
+
+    @Test fun snapFindsNearbyClipEdgesAndLeavesDistantPositionsAlone() {
+        val clip = VideoClip(sourceUri = "content://video/snap", sourceDurationMs = 10_000L)
+        val project = TimelineEngine.appendVideo(EditorProject(), clip)
+        assertEquals(10_000L, TimelineEngine.snapPosition(project, 10_080L, 120L))
+        assertEquals(11_000L, TimelineEngine.snapPosition(project, 11_000L, 120L))
+        assertEquals(0L, TimelineEngine.snapPosition(project, -20L, 120L))
+    }
+
+    @Test fun keyframesAreSortedAndReplaceAtSameTimestamp() {
+        val clip = VideoClip(sourceUri = "content://video/keyframe", sourceDurationMs = 10_000L)
+        val project = TimelineEngine.appendVideo(EditorProject(), clip)
+        val first = TimelineEngine.setVideoOpacityKeyframe(project, clip.id, 500L, 0.5f)
+        val second = TimelineEngine.setVideoOpacityKeyframe(first, clip.id, 500L, 0.25f)
+        val frames = second.videoTracks.flatten().single().opacityKeyframes
+        assertEquals(1, frames.size)
+        assertEquals(0.25f, frames.single().value)
+    }
+
+    @Test fun overlayTimingCanMoveWithoutChangingMediaSource() {
+        val layer = OverlayLayer(sourceUri = "content://image/one", timelineStartMs = 0L, durationMs = 2_000L)
+        val project = TimelineEngine.addOverlay(EditorProject(), layer)
+        val moved = TimelineEngine.moveOverlay(project, layer.id, 4_000L, 3_000L)
+        val updated = moved.overlayLayers.single()
+        assertEquals("content://image/one", updated.sourceUri)
+        assertEquals(4_000L, updated.timelineStartMs)
+        assertEquals(3_000L, updated.durationMs)
+    }
+
+    @Test fun reverseFlagIsStoredOnTargetClipOnly() {
+        val clip = VideoClip(sourceUri = "content://video/reverse", sourceDurationMs = 10_000L)
+        val project = TimelineEngine.appendVideo(EditorProject(), clip)
+        val reversed = TimelineEngine.setReverse(project, clip.id, true)
+        assertTrue(reversed.videoTracks.flatten().single().reverse)
+        assertFalse(project.videoTracks.flatten().single().reverse)
+    }
 }
