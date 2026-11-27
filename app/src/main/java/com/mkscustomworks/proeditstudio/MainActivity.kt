@@ -78,6 +78,7 @@ class MainActivity : Activity() {
     private data class EditSnapshot(val uris: List<Uri>, val starts: List<Long>, val ends: List<Long>, val durations: List<Long>, val selected: Int)
     private val undoHistory = ArrayDeque<EditSnapshot>()
     private val redoHistory = ArrayDeque<EditSnapshot>()
+    private var lastStableSnapshot: EditSnapshot? = null
     private var selectedClipIndex = 0
     private val transitionTypes = mutableMapOf<Int, String>()
     private var overlayText: String = ""
@@ -215,7 +216,14 @@ class MainActivity : Activity() {
             picked.distinct().forEach { uri ->
                 try { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: SecurityException) { }
             }
-            openEditor(picked.distinct())
+            val incoming = picked.distinct()
+            if (::clipListPanel.isInitialized && clipUris.isNotEmpty()) {
+                val additions = incoming.filterNot { clipUris.contains(it) }
+                additions.forEach { uri ->
+                    clipUris.add(uri); clipStartMs.add(0L); clipEndMs.add(-1L); clipSourceDurationMs.add(-1L)
+                }
+                if (additions.isNotEmpty()) { commitEdit(); rebuildPlaylist() }
+            } else openEditor(incoming)
         }
     }
 
@@ -226,9 +234,10 @@ class MainActivity : Activity() {
         clipStartMs.clear(); clipEndMs.clear(); clipSourceDurationMs.clear()
         repeat(clipUris.size) { clipStartMs.add(0L); clipEndMs.add(-1L); clipSourceDurationMs.add(-1L) }
         undoHistory.clear(); redoHistory.clear()
+        lastStableSnapshot = snapshotEdits()
         transitionTypes.clear()
         overlayText = ""
-        selectedUri = clipUris.firstOrNull()
+        selectedUri = clipUris.getOrNull(selectedClipIndex) ?: clipUris.firstOrNull()
         durationMs = 0L
         trimStartMs = 0L
         trimEndMs = 0L
@@ -356,6 +365,7 @@ class MainActivity : Activity() {
                         }
                     }
                     saveLastProject()
+                    lastStableSnapshot = snapshotEdits()
                     syncSelectedTrimUi()
                     statusLabel.text = "Project ready: " + clipUris.size + " editable clips"
                 } else if (playbackState == Player.STATE_ENDED) {
@@ -374,6 +384,7 @@ class MainActivity : Activity() {
                 }
                 transitionFadeBoundary = -1
                 refreshClipList()
+                syncSelectedTrimUi()
             }
             override fun onTimelineChanged(timeline: Timeline, reason: Int) {
                 updateProjectDuration(exo)
@@ -484,6 +495,7 @@ class MainActivity : Activity() {
                     player?.pause()
                     playButton.text = "Play"
                     refreshClipList()
+                    syncSelectedTrimUi()
                 }
                 setOnLongClickListener {
                     val dragData = ClipData.newPlainText("clip-index", index.toString())
@@ -578,7 +590,7 @@ class MainActivity : Activity() {
         transitionFadeBoundary = -1
         exo.setMediaItems(buildClippedMediaItems())
         exo.prepare()
-        exo.seekToDefaultPosition(0)
+        exo.seekToDefaultPosition(selectedClipIndex.coerceIn(0, (clipUris.size - 1).coerceAtLeast(0)))
         selectedUri = clipUris.firstOrNull()
         durationMs = 0L
         trimStartMs = 0L
@@ -848,8 +860,10 @@ class MainActivity : Activity() {
     private fun snapshotEdits() = EditSnapshot(clipUris.toList(), clipStartMs.toList(), clipEndMs.toList(), clipSourceDurationMs.toList(), selectedClipIndex)
 
     private fun commitEdit() {
-        undoHistory.addLast(snapshotEdits())
+        val current = snapshotEdits()
+        lastStableSnapshot?.takeIf { it != current }?.let { undoHistory.addLast(it) }
         while (undoHistory.size > 100) undoHistory.removeFirst()
+        lastStableSnapshot = current
         redoHistory.clear()
         saveLastProject()
         if (::clipListPanel.isInitialized) refreshClipList()
@@ -861,6 +875,7 @@ class MainActivity : Activity() {
         clipEndMs.clear(); clipEndMs.addAll(snapshot.ends)
         clipSourceDurationMs.clear(); clipSourceDurationMs.addAll(snapshot.durations)
         selectedClipIndex = snapshot.selected.coerceIn(0, (clipUris.size - 1).coerceAtLeast(0))
+        lastStableSnapshot = snapshotEdits()
         rebuildPlaylist()
     }
 
