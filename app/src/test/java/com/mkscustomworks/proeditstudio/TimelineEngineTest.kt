@@ -148,6 +148,16 @@ class TimelineEngineTest {
         assertEquals(0.25f, frames.single().value)
     }
 
+    @Test fun overlayOpacityKeyframesAreSortedAndInterpolated() {
+        val layer = OverlayLayer(sourceUri = "content://image/keyed", timelineStartMs = 0L, durationMs = 2_000L)
+        val project = TimelineEngine.addOverlay(EditorProject(), layer)
+        val keyed = TimelineEngine.setOverlayOpacityKeyframe(project, layer.id, 1_000L, 0.25f)
+        val updated = TimelineEngine.setOverlayOpacityKeyframe(keyed, layer.id, 0L, 1f)
+        val frames = updated.overlayLayers.single().opacityKeyframes
+        assertEquals(listOf(0L, 1_000L), frames.map { it.timeMs })
+        assertEquals(0.625f, TimelineRenderPlanner.at(updated, 500L).overlays.single().opacity, 0.001f)
+    }
+
     @Test fun overlayTimingCanMoveWithoutChangingMediaSource() {
         val layer = OverlayLayer(sourceUri = "content://image/one", timelineStartMs = 0L, durationMs = 2_000L)
         val project = TimelineEngine.addOverlay(EditorProject(), layer)
