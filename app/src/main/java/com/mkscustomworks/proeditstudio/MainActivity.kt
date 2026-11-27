@@ -1804,9 +1804,16 @@ class MainActivity : ComponentActivity() {
                             Image(
                                 bitmap = overlayBitmap!!.asImageBitmap(),
                                 contentDescription = "Timed image overlay",
-                                modifier = Modifier.align(Alignment.BottomEnd)
+                                modifier = Modifier.align(Alignment.Center)
                                     .fillMaxWidth(overlayFrame.layer.transform.scaleX.coerceIn(0.1f, 0.9f))
-                                    .aspectRatio(overlayBitmap!!.width.toFloat() / overlayBitmap!!.height.coerceAtLeast(1)),
+                                    .aspectRatio(overlayBitmap!!.width.toFloat() / overlayBitmap!!.height.coerceAtLeast(1))
+                                    .graphicsLayer {
+                                        alpha = overlayFrame.opacity
+                                        scaleY = overlayFrame.layer.transform.scaleY
+                                        rotationZ = overlayFrame.layer.transform.rotationDegrees
+                                        translationX = overlayFrame.layer.transform.x * size.width / 2f
+                                        translationY = -overlayFrame.layer.transform.y * size.height / 2f
+                                    },
                                 contentScale = ContentScale.Fit,
                                 alpha = overlayFrame.opacity
                             )
@@ -1820,6 +1827,14 @@ class MainActivity : ComponentActivity() {
                             fontSize = layer.fontSizeSp.sp,
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier.align(Alignment.Center)
+                                .graphicsLayer {
+                                    alpha = textFrame.opacity
+                                    scaleX = layer.transform.scaleX
+                                    scaleY = layer.transform.scaleY
+                                    rotationZ = layer.transform.rotationDegrees
+                                    translationX = layer.transform.x * size.width / 2f
+                                    translationY = -layer.transform.y * size.height / 2f
+                                }
                                 .background(Color(layer.backgroundArgb ?: 0x55000000).copy(alpha = textFrame.opacity), RoundedCornerShape(5.dp))
                                 .padding(horizontal = 12.dp, vertical = 6.dp)
                         )
@@ -2156,6 +2171,62 @@ class MainActivity : ComponentActivity() {
                                 }
                             }, valueRange = 0f..total.toFloat(), enabled = activeTextLayer != null)
                         Text("Text duration · ${timeText(draftTextDuration.toLong())}", color = Color(0xFFB8C1CC), fontSize = 10.sp)
+                        var textX by remember(activeTextLayer?.id, activeTextLayer?.transform?.x) {
+                            mutableStateOf(activeTextLayer?.transform?.x ?: 0f)
+                        }
+                        var textY by remember(activeTextLayer?.id, activeTextLayer?.transform?.y) {
+                            mutableStateOf(activeTextLayer?.transform?.y ?: 0f)
+                        }
+                        var textScale by remember(activeTextLayer?.id, activeTextLayer?.transform?.scaleX) {
+                            mutableStateOf(activeTextLayer?.transform?.scaleX ?: 1f)
+                        }
+                        var textRotation by remember(activeTextLayer?.id, activeTextLayer?.transform?.rotationDegrees) {
+                            mutableStateOf(activeTextLayer?.transform?.rotationDegrees ?: 0f)
+                        }
+                        Text("Text position X · ${String.format(Locale.US, "%.2f", textX)}", color = Color(0xFFB8C1CC), fontSize = 10.sp)
+                        Slider(value = textX, onValueChange = { textX = it }, valueRange = -1f..1f,
+                            enabled = activeTextLayer != null, onValueChangeFinished = {
+                                activeTextLayer?.let { layer ->
+                                    rememberUndo()
+                                    editorProject = TimelineEngine.updateText(editorProject, layer.copy(
+                                        transform = layer.transform.copy(x = textX)
+                                    ))
+                                    projectHistory.commit(editorProject); saveProject()
+                                }
+                            })
+                        Text("Text position Y · ${String.format(Locale.US, "%.2f", textY)}", color = Color(0xFFB8C1CC), fontSize = 10.sp)
+                        Slider(value = textY, onValueChange = { textY = it }, valueRange = -1f..1f,
+                            enabled = activeTextLayer != null, onValueChangeFinished = {
+                                activeTextLayer?.let { layer ->
+                                    rememberUndo()
+                                    editorProject = TimelineEngine.updateText(editorProject, layer.copy(
+                                        transform = layer.transform.copy(y = textY)
+                                    ))
+                                    projectHistory.commit(editorProject); saveProject()
+                                }
+                            })
+                        Text("Text scale · ${String.format(Locale.US, "%.2f", textScale)}x", color = Color(0xFFB8C1CC), fontSize = 10.sp)
+                        Slider(value = textScale, onValueChange = { textScale = it }, valueRange = 0.2f..4f,
+                            enabled = activeTextLayer != null, onValueChangeFinished = {
+                                activeTextLayer?.let { layer ->
+                                    rememberUndo()
+                                    editorProject = TimelineEngine.updateText(editorProject, layer.copy(
+                                        transform = layer.transform.copy(scaleX = textScale, scaleY = textScale)
+                                    ))
+                                    projectHistory.commit(editorProject); saveProject()
+                                }
+                            })
+                        Text("Text rotation · ${textRotation.toInt()}°", color = Color(0xFFB8C1CC), fontSize = 10.sp)
+                        Slider(value = textRotation, onValueChange = { textRotation = it }, valueRange = -180f..180f,
+                            enabled = activeTextLayer != null, onValueChangeFinished = {
+                                activeTextLayer?.let { layer ->
+                                    rememberUndo()
+                                    editorProject = TimelineEngine.updateText(editorProject, layer.copy(
+                                        transform = layer.transform.copy(rotationDegrees = textRotation)
+                                    ))
+                                    projectHistory.commit(editorProject); saveProject()
+                                }
+                            })
                         Slider(value = draftTextDuration, onValueChange = { draftTextDuration = it },
                             onValueChangeFinished = {
                                 activeTextLayer?.let { layer ->
