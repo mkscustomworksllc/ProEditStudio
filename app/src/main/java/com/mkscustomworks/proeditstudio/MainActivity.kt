@@ -6,6 +6,11 @@ import android.view.DragEvent
 import android.content.ContentValues
 import android.content.Intent
 import android.graphics.Color
+import android.graphics.Bitmap
+import android.media.MediaMetadataRetriever
+import android.text.SpannableString
+import android.text.style.ForegroundColorSpan
+import android.widget.ImageView
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
@@ -28,6 +33,10 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.effect.OverlayEffect
+import androidx.media3.effect.TextOverlay
+import androidx.media3.transformer.Effects
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.EditedMediaItemSequence
@@ -57,6 +66,8 @@ class MainActivity : Activity() {
     private var selectedUri: Uri? = null
     private val clipUris = mutableListOf<Uri>()
     private var selectedClipIndex = 0
+    private val transitionTypes = mutableMapOf<Int, String>()
+    private var overlayText: String = ""
     private lateinit var clipListPanel: LinearLayout
     private var durationMs = 0L
     private var trimStartMs = 0L
@@ -175,6 +186,8 @@ class MainActivity : Activity() {
         player?.release()
         clipUris.clear()
         clipUris.addAll(uris)
+        transitionTypes.clear()
+        overlayText = ""
         selectedUri = clipUris.firstOrNull()
         durationMs = 0L
         trimStartMs = 0L
@@ -320,6 +333,16 @@ class MainActivity : Activity() {
         })
     }
 
+    private fun thumbnailFor(uri: Uri, timeUs: Long): Bitmap? {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(this, uri)
+            retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+        } catch (_: Exception) { null } finally {
+            try { retriever.release() } catch (_: Exception) { }
+        }
+    }
+
     private fun refreshClipList() {
         if (!::clipListPanel.isInitialized) return
         clipListPanel.removeAllViews()
@@ -333,18 +356,16 @@ class MainActivity : Activity() {
         }
         strip.addView(cards)
         clipUris.forEachIndexed { index, uri ->
-            val card = LinearLayout(this).apply {
+            val clipColumn = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
-                setPadding(dp(14), dp(12), dp(14), dp(12))
+                setPadding(dp(5), dp(5), dp(5), dp(5))
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.RECTANGLE
-                    cornerRadius = dp(12).toFloat()
-                    setColor(if (index == selectedClipIndex) Color.rgb(36, 91, 151) else Color.rgb(48, 54, 65))
-                    setStroke(dp(if (index == selectedClipIndex) 2 else 1),
-                        if (index == selectedClipIndex) Color.rgb(105, 180, 255) else Color.rgb(75, 84, 99))
+                    cornerRadius = dp(10).toFloat()
+                    setColor(if (index == selectedClipIndex) Color.rgb(31, 76, 126) else Color.rgb(40, 45, 54))
+                    setStroke(dp(if (index == selectedClipIndex) 2 else 1), if (index == selectedClipIndex) Color.rgb(105, 180, 255) else Color.rgb(75, 84, 99))
                 }
-                minimumWidth = dp(112)
                 tag = index
                 setOnClickListener {
                     selectedClipIndex = index
@@ -355,26 +376,14 @@ class MainActivity : Activity() {
                 }
                 setOnLongClickListener {
                     val dragData = ClipData.newPlainText("clip-index", index.toString())
-                    val shadow = View.DragShadowBuilder(this)
-                    if (android.os.Build.VERSION.SDK_INT >= 24) {
-                        startDragAndDrop(dragData, shadow, index, 0)
-                    } else {
-                        @Suppress("DEPRECATION")
-                        startDrag(dragData, shadow, index, 0)
-                    }
+                    startDragAndDrop(dragData, View.DragShadowBuilder(this), index, 0)
                     true
                 }
                 setOnDragListener { target, event ->
                     when (event.action) {
                         DragEvent.ACTION_DRAG_STARTED -> event.clipDescription?.hasMimeType("text/plain") == true
-                        DragEvent.ACTION_DRAG_ENTERED -> {
-                            target.alpha = 0.65f
-                            true
-                        }
-                        DragEvent.ACTION_DRAG_EXITED -> {
-                            target.alpha = 1f
-                            true
-                        }
+                        DragEvent.ACTION_DRAG_ENTERED -> { target.alpha = 0.65f; true }
+                        DragEvent.ACTION_DRAG_EXITED -> { target.alpha = 1f; true }
                         DragEvent.ACTION_DROP -> {
                             val from = event.localState as? Int
                             val to = target.tag as? Int
@@ -387,28 +396,55 @@ class MainActivity : Activity() {
                             target.alpha = 1f
                             true
                         }
-                        DragEvent.ACTION_DRAG_ENDED -> {
-                            target.alpha = 1f
-                            true
-                        }
+                        DragEvent.ACTION_DRAG_ENDED -> { target.alpha = 1f; true }
                         else -> true
                     }
                 }
             }
-            card.addView(makeText("CLIP ${index + 1}", 12f, Color.rgb(177, 211, 245)).apply {
+            val frames = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            longArrayOf(0L, 2_000_000L, 5_000_000L, 9_000_000L).forEach { time ->
+                val thumb = ImageView(this).apply {
+                    scaleType = ImageView.ScaleType.CENTER_CROP
+                    setBackgroundColor(Color.rgb(22, 26, 32))
+                    thumbnailFor(uri, time)?.let { setImageBitmap(it) }
+                }
+                frames.addView(thumb, LinearLayout.LayoutParams(dp(62), dp(66)).apply { rightMargin = dp(2) })
+            }
+            clipColumn.addView(frames)
+            clipColumn.addView(makeText("CLIP ${index + 1}", 11f, Color.WHITE).apply {
                 setTypeface(null, android.graphics.Typeface.BOLD)
+                setPadding(0, dp(4), 0, 0)
             })
-            card.addView(makeText(if (index == selectedClipIndex) "Selected" else "Hold + drag", 11f, Color.LTGRAY).apply {
-                setPadding(0, dp(5), 0, 0)
-            })
-            cards.addView(card, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(76)).apply {
-                rightMargin = dp(8)
-            })
+            cards.addView(clipColumn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { rightMargin = dp(4) })
+            if (index < clipUris.lastIndex) {
+                val transition = transitionTypes[index] ?: "None"
+                val slot = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER
+                    setOnClickListener { chooseTransition(index) }
+                }
+                slot.addView(makeText(if (transition == "None") "＋" else "◆", 20f,
+                    if (transition == "None") Color.LTGRAY else Color.rgb(111, 190, 255)))
+                slot.addView(makeText(transition, 9f, Color.LTGRAY))
+                cards.addView(slot, LinearLayout.LayoutParams(dp(48), dp(76)))
+            }
         }
         clipListPanel.addView(makeText("Hold a clip and drag it onto another clip to change the order.", 11f, Color.LTGRAY).apply {
             setPadding(0, dp(8), 0, dp(8))
         })
         clipListPanel.addView(makeButton("＋ Add more clips") { openVideoPicker() }, matchWidth())
+    }
+
+    private fun chooseTransition(boundary: Int) {
+        val choices = arrayOf("None", "Fade", "Dissolve", "Blur")
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Transition between clips ${boundary + 1} and ${boundary + 2}")
+            .setItems(choices) { _, which ->
+                val choice = choices[which]
+                if (choice == "None") transitionTypes.remove(boundary) else transitionTypes[boundary] = choice
+                refreshClipList()
+                Toast.makeText(this, if (choice == "None") "Transition removed" else "${choice} marker selected. Transition rendering is not enabled yet.", Toast.LENGTH_LONG).show()
+            }.show()
     }
 
     private fun rebuildPlaylist() {
@@ -478,7 +514,23 @@ class MainActivity : Activity() {
                 toolPanel.addView(row)
             }
             "Audio" -> toolPanel.addView(makeText("Original clip audio is preserved. Music tracks and voiceover recording are planned.", 12f, Color.LTGRAY))
-            "Text" -> toolPanel.addView(makeText("Text overlays and captions are planned for a later editing-engine update.", 12f, Color.LTGRAY))
+            "Text" -> {
+                toolPanel.addView(makeText("Add a title or caption. It will be rendered into the exported video.", 12f, Color.LTGRAY))
+                val input = android.widget.EditText(this).apply {
+                    setText(overlayText)
+                    hint = "Type your video text"
+                    setTextColor(Color.WHITE)
+                    setHintTextColor(Color.GRAY)
+                    maxLines = 3
+                    setPadding(dp(10), dp(10), dp(10), dp(10))
+                    background = GradientDrawable().apply { cornerRadius = dp(8).toFloat(); setColor(Color.rgb(42, 49, 60)) }
+                }
+                toolPanel.addView(input, matchWidth())
+                toolPanel.addView(makeButton("Apply text overlay") {
+                    overlayText = input.text.toString().trim()
+                    Toast.makeText(this, if (overlayText.isEmpty()) "Text overlay cleared" else "Text overlay added to export", Toast.LENGTH_SHORT).show()
+                }, matchWidth())
+            }
             "Filters" -> toolPanel.addView(makeText("Color filters and image adjustments are planned; this version exports the original look.", 12f, Color.LTGRAY))
             "Canvas" -> toolPanel.addView(makeText("Aspect-ratio presets (9:16, 1:1 and 16:9) and reframing export are planned.", 12f, Color.LTGRAY))
         }
@@ -536,7 +588,14 @@ class MainActivity : Activity() {
                 val clipping = MediaItem.ClippingConfiguration.Builder().setStartPositionMs(trimStartMs).setEndPositionMs(trimEndMs).build()
                 MediaItem.Builder().setUri(clipUri).setClippingConfiguration(clipping).build()
             } else MediaItem.fromUri(clipUri)
-            EditedMediaItem.Builder(media).build()
+            val itemBuilder = EditedMediaItem.Builder(media)
+            if (overlayText.isNotBlank()) {
+                val styled = SpannableString(overlayText)
+                styled.setSpan(ForegroundColorSpan(Color.WHITE), 0, styled.length, SpannableString.SPAN_EXCLUSIVE_EXCLUSIVE)
+                val overlay = TextOverlay.createStaticTextOverlay(styled)
+                itemBuilder.setEffects(Effects(listOf(), listOf(OverlayEffect(listOf(overlay)))))
+            }
+            itemBuilder.build()
         }
         @Suppress("DEPRECATION")
         val sequence = EditedMediaItemSequence(editedItems)
