@@ -32,7 +32,7 @@ object TimelineEngine {
         while (tracks.size <= track) tracks.add(emptyList())
         val start = atMs.coerceAtLeast(0L)
         val shifted = tracks[track].map { existing ->
-            if (existing.timelineStartMs >= start) existing.copy(timelineStartMs = existing.timelineStartMs + clip.sourceLengthMs)
+            if (existing.timelineStartMs >= start) existing.copy(timelineStartMs = existing.timelineStartMs + clip.timelineLengthMs)
             else existing
         }
         tracks[track] = (shifted + clip.copy(timelineStartMs = start)).sortedBy { it.timelineStartMs }
@@ -56,7 +56,7 @@ object TimelineEngine {
                     clip.id == clipId -> clip.copy(timelineStartMs = start)
                     ripple && delta > 0 && clip.timelineStartMs >= moving.timelineEndMs ->
                         clip.copy(timelineStartMs = clip.timelineStartMs + delta)
-                    ripple && delta < 0 && clip.timelineStartMs >= start + moving.sourceLengthMs ->
+                    ripple && delta < 0 && clip.timelineStartMs >= start + moving.timelineLengthMs ->
                         clip.copy(timelineStartMs = (clip.timelineStartMs + delta).coerceAtLeast(0L))
                     else -> clip
                 }
@@ -85,13 +85,15 @@ object TimelineEngine {
                 listOf(clip)
             } else {
                 val offset = timelinePositionMs - clip.timelineStartMs
-                val sourceSplit = (clip.sourceInMs + offset).coerceIn(clip.sourceInMs, clip.sourceOutMs)
+                val sourceSplit = (clip.sourceInMs + clip.sourceOffsetForTimelineOffset(offset)).coerceIn(clip.sourceInMs, clip.sourceOutMs)
+                val (leftSpeed, rightSpeed) = clip.splitSpeedPoints(sourceSplit - clip.sourceInMs)
                 split = true
                 listOf(
-                    clip.copy(sourceOutMs = sourceSplit, transitionOut = TransitionKind.NONE),
+                    clip.copy(sourceOutMs = sourceSplit, speedPoints = leftSpeed, transitionOut = TransitionKind.NONE),
                     clip.copy(
                         id = UUID.randomUUID().toString(),
                         sourceInMs = sourceSplit,
+                        speedPoints = rightSpeed,
                         timelineStartMs = timelinePositionMs
                     )
                 )
@@ -106,7 +108,7 @@ object TimelineEngine {
             val remaining = track.filterNot { it.id == clipId }
             if (!ripple) remaining else remaining.map { clip ->
                 if (clip.timelineStartMs >= target.timelineEndMs) {
-                    clip.copy(timelineStartMs = (clip.timelineStartMs - target.sourceLengthMs).coerceAtLeast(0L))
+                    clip.copy(timelineStartMs = (clip.timelineStartMs - target.timelineLengthMs).coerceAtLeast(0L))
                 } else clip
             }
         }
