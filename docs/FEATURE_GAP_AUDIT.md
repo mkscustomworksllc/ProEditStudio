@@ -1,88 +1,58 @@
-# ProEditStudio vs. CapCut — implementation audit
+# ProEditStudio feature audit
 
-Audit basis: source at `capcut-class-rebuild`, current implementation as of 2026-11-27. This is a source-code audit, not a physical-device usability test. The latest incremental work adds constant per-clip speed (0.25x–4x) to preview/export, speed-aware timeline duration, trim sliders with apply/set-boundary actions, and export aspect-ratio presets. These are not full CapCut parity. A successful Gradle build is not evidence of feature parity.
+Audit basis: `capcut-class-rebuild`, source changes through 2026-11-27. This is a code-scope audit, not a real-device acceptance report. Features added in the latest commits remain unverified until the latest Android build passes and the APK is exercised on a device.
 
-## Executive result
+## Current status
 
-**Status: NOT feature-complete; not yet a CapCut-class editor.** The current APK is a basic multi-clip trimming prototype. The current UI is a vertically scrolling form with a preview, a horizontal row of clip cards, sliders, and text buttons. It is not the familiar mobile NLE workspace with a fixed preview, ruler/playhead, stacked tracks, contextual tool tray, and dedicated editing panels.
+**Not complete.** ProEditStudio is being expanded into a local-first mobile video editor. It is not yet a CapCut-equivalent editor. The app must not be called complete based on a successful Gradle build alone.
 
-The code also contains an ambitious `EditorProject` model and `ProjectHistory` helper, but the active `MainActivity` does not use them. The model fields must not be counted as working features until they are connected to UI, preview, persistence, export, undo/redo, and tests.
+## Implemented in the active editor source
 
-## Feature-by-feature comparison
-
-Legend: **Working (basic)** = directly implemented in the active screen/code; **Partial** = visible or partly implemented but missing expected behavior; **Model only** = data structures exist but are not connected; **Missing** = no implementation found in active app.
-
-| Capability | Current ProEditStudio | Required work |
+| Area | Current implementation | Remaining limitations |
 |---|---|---|
-| Project home, create/open/rename/duplicate/delete multiple projects | Missing; one project stored in SharedPreferences | Project browser and versioned project repository |
-| Import multiple video clips | Working (basic) | Better media metadata, failure handling, image import |
-| Import still images | Missing | Image media clips and still duration |
-| Preview and playback | Working (basic) with ExoPlayer | Preview composition for all tracks/effects |
-| Timeline ruler, fixed playhead, time ticks | Missing; one seek slider | Scrollable/zoomable timeline with ruler and fixed playhead |
-| Stacked video/PIP tracks | Missing; one sequential video playlist | True multi-track timeline and compositing |
-| Audio/music tracks | Partial; picker and export sequence only | Multiple tracks, preview playback, waveform, trim/split/move, volume, fade, mute, keyframes |
-| Voiceover recording / extract audio | Missing | Local recording and extraction workflows |
-| Thumbnail filmstrips | Partial; one frame per clip card | Cached frame strips at timeline zoom level |
-| Audio waveforms | Missing | Local waveform generation/cache |
-| Drag clip reposition/reorder | Missing; move-left/right buttons only | Gesture-based drag, snapping, collision/ripple behavior |
-| Trim handles on timeline | Partial; trim start/end sliders and set-boundary-at-playhead actions | Direct draggable in/out handles, snapping and frame-accurate feedback |
-| Split at playhead | Working (basic) | Frame accuracy, snapping, multi-track split behavior |
-| Duplicate/delete/undo/redo | Working (basic) for video clip list only | All edit operations and tracks in one undo history |
-| Ripple delete / insert / append | Missing or incomplete | Explicit ripple/insert semantics |
-| Constant clip speed | Working (basic); 0.25x–4x presets affect selected-clip preview and export; persisted | Expand range and add pitch handling, per-clip speed ramp curve and frame-accurate retiming |\n| Speed ramps | Missing in active editor | Curve editor, preset curves, interpolation and preview/export parity |
-| Crop, rotate, flip, scale, position | Model only | Transform panel and renderer parity |
-| Aspect ratios | Partial; Original, 16:9, 9:16, 1:1, 4:5 and 4:3 export center-crop presets; persisted | Live preview framing, fit/fill modes, custom ratios and background controls |\n| Canvas background | Missing | Color/blur/image background with preview/export parity |
-| Clip volume and mute | Model only | Per-clip audio controls and mixed preview/export |
-| Text overlays | Partial; one global single-line text field | Multiple layers, duration, style, transform, animation and preview |
-| Image/sticker overlays | Model only | Layer import, positioning, duration and z-order |
-| Transitions | Model only | Transition picker, adjustable duration and export parity |
-| Filters and color adjustment | Model only | Live effect controls and export renderer |
-| Keyframes / animation | Model only | Keyframe editor and interpolation |
-| Export resolution/FPS/codec/bitrate | Missing from UI; fixed/default pipeline | Export settings sheet and device capability validation |
-| Export progress and cancellation | Partial; status field only, no reliable progress/cancel | Progress polling, cancel, cleanup and recovery |
-| Export to gallery and share | Working (basic) | Validate output metadata, all-track render and failure recovery |
-| Project persistence | Partial; only clip URI/trim and music URI saved | Persist every project property, multiple projects, schema migrations |
-| Device safe areas | Implemented via safeDrawingPadding | Verify on gesture and 3-button navigation devices |
-| Responsive editing layout | Missing; vertically scrolling page | Portrait-first editor layout with reachable fixed controls and tablet adaptation |
+| Project management | Local project snapshots; create, open, rename, delete inactive projects; active project restore | No duplicate, import/export project package, schema migration or dedicated home screen |
+| Media import | Multiple videos and still images; image clips default to 5 seconds | No asset bin, media search, proxy generation or configurable default still duration |
+| Preview | ExoPlayer sequential clip playback; local audio players synchronized to the playhead | Not a full multi-track compositor; drift and long-project performance need device testing |
+| Timeline | Clip cards, selection, long-press drag reorder, split, duplicate, delete, trim sliders and set-boundary actions | No ruler, fixed playhead, timeline zoom, direct trim handles, snapping, markers or stacked video lanes |
+| Speed | Constant 0.25x–4x per clip in preview/export; speed-aware timeline math in the project engine | No curve editor, speed ramps, optical-flow interpolation or pitch correction |
+| Clip transforms | Rotation, zoom/scale, brightness and contrast per clip | No crop UI, mirror/flip, position, opacity, masks or keyframes |
+| Canvas | Original, 16:9, 9:16, 1:1, 4:5 and 4:3 export framing | Preview framing and background/fit/fill controls need parity |
+| Text | One project-wide text overlay with size and color; preview and export rendering | Not multiple timed text layers; no fonts, alignment, outlines, animation, subtitle tracks or per-clip timing |
+| Image overlay | One local image sticker overlay with size and opacity in preview/export | Not a multi-layer overlay timeline; fixed position and project-wide duration |
+| Audio | Multiple local audio tracks, preview playback, per-track volume, fade-in/fade-out, local voiceover recording | No audio waveform, track start offsets, direct audio trim/split, keyframes, ducking or dedicated mixer |
+| Clip audio extraction | Selected source clip can be added as a separate audio-only composition sequence while muting source clip audio | Uses the original media URI as the audio source; does not create a separately saved extracted audio file |
+| Export | Local H.264 MP4, 720p/1080p and 24/30/60 fps presets; progress polling and cancellation | No bitrate/quality selector, export queue, robust recovery, or complete output/device compatibility matrix |
 
-## Current incremental implementation (2026-11-27)\n\n- Per-clip constant speed is now stored with the active clip record, restored from local preferences, reflected in preview playback, and applied to export using Media3 `EditedMediaItem.Builder.setSpeed`. Timeline duration and seeking account for the selected clip speed. This is not a speed curve and the current speed range is deliberately limited to 0.25x–4x.\n- Trim controls now include start/end sliders, Apply Trim, Set Start Here and Set End Here. These are functional controls but are not direct timeline drag handles.\n- Canvas presets are saved locally and applied as a center crop in export. The preview does not yet mirror the selected canvas framing, so canvas work is not considered complete.\n\n## Immediate correctness issues found
+## Still missing or materially incomplete
 
-1. **The active editor is not backed by the project model.** `MainActivity` maintains a separate `EditClip` list. The richer `EditorProject` / `ProjectHistory` structures are unused. This creates two competing representations and means most declared model capabilities are inert.
-2. **The music picker is not a preview audio track.** The selected local URI is included in the export composition, but there is no separate audio player/mixer in the preview, no waveform, no trim/volume/fade controls, and no multi-track audio editing.
-3. **The title field is not a proper text layer.** It is a single global string applied to each exported video item; it has no timeline duration, positioning, style panel, or matching live preview.
-4. **The timeline is not an editing timeline.** It is a slider plus horizontally scrolling cards. There is no ruler, zoom, fixed playhead over clips, draggable clips, or layered tracks.
-5. **Export is not yet preview-parity export.** The export path composes the sequential video clips and optional music/title. It does not render the model's transforms, color, speed, transitions, image overlays, multiple tracks, or timed text layers.
-6. **The screen is a scrolling control list, not a mobile editor workspace.** It lacks contextual bottom tool panels and dedicated focused sub-editors.
+- A real multi-track timeline with video/PIP lanes, audio lanes, text lanes and overlay lanes.
+- Direct draggable trim handles, snapping, frame stepping, timeline zoom, markers and ripple/insert modes across all tracks.
+- Multiple video overlays and timed image/text layers with z-order and independent duration.
+- Speed curves/keyframes, reverse, freeze frame and optical-flow slow motion.
+- Transition system. Media3 Composition currently does not support crossfading video or audio sequences; a different rendering strategy is required for CapCut-style transitions.
+- More color controls and filters: saturation, temperature, tint, highlights, shadows, LUTs and presets.
+- Chroma key, stabilization, masks, blending and motion tracking.
+- Full audio editing: independent clip placement, trim/split, waveform, fade automation per audio clip, pitch and voiceover retakes.
+- Project archive/import/export, duplicate, schema migrations and robust recovery of missing media.
+- Full parity between the selected canvas and preview, and between every visible edit control and final export.
+- Instrumented Android tests and real-device acceptance tests for long videos, mixed codecs, multiple audio layers, project switching, permission denial, rotation, memory pressure and interrupted exports.
 
-## Required implementation sequence
+## Technical constraints and release approach
 
-### Phase 1 — Editor shell and single source of truth
-- Introduce a project ViewModel and make `EditorProject` the only project state.
-- Build a project home and a portrait-first editor workspace: top bar, preview monitor, playback/time controls, ruler, timeline viewport, fixed playhead, track lanes, contextual bottom tool tray.
-- Make timeline horizontal scrolling and zoom independent from the vertical screen; keep primary editing controls reachable above Android system navigation areas.
-- Add instrumented smoke tests for project creation, media import, state restoration and navigation.
+Media3 Transformer supports composition sequences for sequential video and parallel audio/layered content, but its documented composition limitations include unsupported crossfading. Do not present crossfade transitions as implemented until a custom rendering path is available and verified.
 
-### Phase 2 — Real timeline core
-- Video, audio, text and overlay lanes with clip blocks and thumbnails/waveforms.
-- Gesture selection, drag/reorder/move, trim handles, split at playhead, duplicate, delete, ripple delete, snapping, zoom, fit, and frame stepping.
-- One unified undo/redo history for every edit and persisted project state.
-
-### Phase 3 — Core editing and local audio
-- Image clips, crop/transform, aspect ratio, speed, clip volume/mute.
-- Multiple local audio clips, preview mixer, trim/split/move, volume, fade in/out, waveform and voiceover.
-- Keep all source assets local; no account, cloud asset library, AI or streaming music service.
-
-### Phase 4 — Creative layers
-- Multiple timed text and image/sticker layers, transforms, style controls, transitions, filters/color and keyframes.
-- Do not expose an enabled tool until it works in both preview and export.
-
-### Phase 5 — Export parity and validation
-- Device-validated resolution/FPS/codec/quality settings, accurate progress, cancel, cleanup, gallery save and share.
-- Automated unit/instrumented tests plus real-device acceptance tests for portrait/landscape, large files, unsupported codecs, interrupted exports, audio duration mismatch and project recovery.
-- Compare preview and exported output for every supported edit type.
+The active editor still has legacy clip state alongside the separate `EditorProject` / `TimelineEngine` model. The next architecture priority is to make one project representation authoritative for UI, timeline, preview, persistence, undo/redo and export. Do not keep adding model-only controls.
 
 ## Release gate
 
-A feature is **done** only when it has a project-model representation, usable controls, correct timeline behavior, preview rendering, matching export rendering, undo/redo coverage, persistence, and a reproducible test. Do not mark this app as CapCut-equivalent until the full supported feature set passes real-device acceptance tests.
+A feature is complete only when all of the following are true:
 
-The goal is functional parity in an original ProEditStudio interface—not a pixel-for-pixel copy of CapCut's protected branding, artwork, or proprietary assets.
+1. It has a persistent project representation and migration-safe serialization.
+2. It has usable controls and correct timeline semantics.
+3. The preview renders the edit correctly.
+4. The exported video renders the same edit correctly.
+5. Undo/redo restores the edit correctly.
+6. Unit tests cover its editing and timing behavior.
+7. The APK builds, installs and passes a reproducible real-device test.
+
+The goal is broad functional parity in an original ProEditStudio interface, without CapCut branding, proprietary assets, cloud services or AI integrations.
