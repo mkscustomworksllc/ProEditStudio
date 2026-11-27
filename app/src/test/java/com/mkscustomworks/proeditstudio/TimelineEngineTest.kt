@@ -182,7 +182,8 @@ class TimelineEngineTest {
     }
 
     @Test fun markersAreSortedAndCanBeMovedOrDeleted() {
-        val base = EditorProject()
+        val clip = VideoClip(sourceUri = "content://video/marker", sourceDurationMs = 1_000L)
+        val base = TimelineEngine.appendVideo(EditorProject(), clip)
         val first = TimelineEngine.addMarker(base, 500L, "A")
         val second = TimelineEngine.addMarker(first, 100L, "B")
         assertEquals(100L, second.markers.first().positionMs)
