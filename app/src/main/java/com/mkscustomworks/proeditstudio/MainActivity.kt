@@ -173,6 +173,24 @@ class MainActivity : ComponentActivity() {
         if (autoPlay) p.play() else p.pause()
     }
 
+    private fun seekTimeline(positionMs: Long) {
+        if (clipState.isEmpty()) return
+        var remaining = positionMs.coerceIn(0L, clipState.sumOf { it.lengthMs })
+        var targetIndex = clipState.lastIndex
+        var localPosition = clipState.last().lengthMs
+        for (i in clipState.indices) {
+            val length = clipState[i].lengthMs
+            if (remaining <= length || i == clipState.lastIndex) {
+                targetIndex = i
+                localPosition = remaining.coerceIn(0L, length)
+                break
+            }
+            remaining -= length
+        }
+        selectedClip = targetIndex
+        player?.seekTo(targetIndex, localPosition)
+    }
+
     private fun splitAtPlayhead() {
         val p = player ?: return
         val index = p.currentMediaItemIndex
@@ -297,7 +315,12 @@ class MainActivity : ComponentActivity() {
 
     private fun exportProject() {
         if (clipState.isEmpty() || exporting) return
-        val output = File(getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: cacheDir, "ProEditStudio_${System.currentTimeMillis()}.mp4")
+        val outputDirectory = getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: cacheDir
+        if (!outputDirectory.exists() && !outputDirectory.mkdirs()) {
+            status = "Export failed: cannot create output folder"
+            return
+        }
+        val output = File(outputDirectory, "ProEditStudio_${System.currentTimeMillis()}.mp4")
         val edited = clipState.map { clip ->
             val clipping = MediaItem.ClippingConfiguration.Builder().setStartPositionMs(clip.inMs).setEndPositionMs(clip.outMs).build()
             val item = MediaItem.Builder().setUri(Uri.parse(clip.uri)).setClippingConfiguration(clipping).build()
@@ -316,7 +339,15 @@ class MainActivity : ComponentActivity() {
             val audioItem = EditedMediaItem.Builder(MediaItem.fromUri(Uri.parse(trackUri)))
                 .setRemoveVideo(true)
                 .build()
-            sequences.add(EditedMediaItemSequence.withAudioFrom(listOf(audioItem)))
+            // A background music sequence must continue until the video sequence ends.
+            // Without looping, short music files can make the composition terminate early
+            // or produce an invalid duration when the edited video is longer.
+            sequences.add(
+                EditedMediaItemSequence.withAudioFrom(listOf(audioItem))
+                    .buildUpon()
+                    .setIsLooping(true)
+                    .build()
+            )
         }
         val composition = Composition.Builder(sequences).build()
         exporting = true
@@ -326,6 +357,12 @@ class MainActivity : ComponentActivity() {
             override fun onCompleted(composition: Composition, exportResult: ExportResult) {
                 runOnUiThread {
                     try {
+                        if (!output.exists() || output.length() <= 0L) {
+                            exporting = false
+                            status = "Export failed: encoder produced an empty video file"
+                            output.delete()
+                            return@runOnUiThread
+                        }
                         val values = ContentValues().apply {
                             put(MediaStore.Video.Media.DISPLAY_NAME, output.name)
                             put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
@@ -334,10 +371,17 @@ class MainActivity : ComponentActivity() {
                         }
                         val uri = contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
                         if (uri != null) {
-                            contentResolver.openOutputStream(uri)?.use { stream -> output.inputStream().use { it.copyTo(stream) } }
-                            values.clear()
-                            values.put(MediaStore.Video.Media.IS_PENDING, 0)
-                            contentResolver.update(uri, values, null, null)
+                            try {
+                                val destination = contentResolver.openOutputStream(uri, "w")
+                                    ?: throw IllegalStateException("Android could not open the Movies destination")
+                                destination.use { stream -> output.inputStream().use { input -> input.copyTo(stream) } }
+                                values.clear()
+                                values.put(MediaStore.Video.Media.IS_PENDING, 0)
+                                contentResolver.update(uri, values, null, null)
+                            } catch (copyError: Exception) {
+                                contentResolver.delete(uri, null, null)
+                                throw copyError
+                            }
                         }
                         exporting = false
                         status = if (uri != null) "Export complete · saved to Movies/ProEditStudio" else "Export complete · saved in app storage"
@@ -353,6 +397,12 @@ class MainActivity : ComponentActivity() {
                         exporting = false
                         status = "Gallery save failed: ${e.message}"
                     }
+                }
+            }
+            override fun onProgress(composition: Composition, progress: androidx.media3.transformer.ProgressHolder) {
+                runOnUiThread {
+                    exportProgress = (progress.progress / 100f).coerceIn(0f, 1f)
+                    status = "Exporting… ${progress.progress.coerceIn(0, 100)}%"
                 }
             }
             override fun onError(composition: Composition, exportResult: ExportResult, exportException: ExportException) {
@@ -402,6 +452,7 @@ class MainActivity : ComponentActivity() {
                 isPlaying = exo.isPlaying
                 val currentIndex = exo.currentMediaItemIndex
                 playhead = if (currentIndex in clipState.indices) {
+                    if (selectedClip != currentIndex) selectedClip = currentIndex
                     clipState.take(currentIndex).sumOf { it.lengthMs } + exo.currentPosition
                 } else 0L
                 delay(100L)
@@ -480,6 +531,13 @@ class MainActivity : ComponentActivity() {
                     Text("+ Add", color = Color.White)
                 }
             }
+            Slider(
+                value = playhead.toFloat().coerceIn(0f, totalDuration.coerceAtLeast(1L).toFloat()),
+                onValueChange = { seekTimeline(it.toLong()) },
+                valueRange = 0f..totalDuration.coerceAtLeast(1L).toFloat(),
+                enabled = clipState.isNotEmpty(),
+                modifier = Modifier.fillMaxWidth().height(22.dp)
+            )
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().height(92.dp)) {
                 itemsIndexed(clipState, key = { _, clip -> clip.id }) { index, clip ->
                     Card(
