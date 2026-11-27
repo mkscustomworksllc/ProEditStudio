@@ -450,6 +450,20 @@ class MainActivity : ComponentActivity() {
 
     private fun seekTimeline(positionMs: Long) {
         if (clipState.isEmpty()) return
+        val primaryTrack = editorProject.videoTracks.firstOrNull().orEmpty().sortedBy { it.timelineStartMs }
+        if (primaryTrack.isNotEmpty()) {
+            val end = primaryTrack.maxOfOrNull { it.timelineEndMs } ?: 0L
+            val targetPosition = positionMs.coerceIn(0L, end)
+            val targetClip = primaryTrack.firstOrNull {
+                targetPosition >= it.timelineStartMs && targetPosition < it.timelineEndMs
+            } ?: primaryTrack.last()
+            val targetIndex = primaryTrack.indexOf(targetClip).coerceIn(0, clipState.lastIndex)
+            val localTimeline = (targetPosition - targetClip.timelineStartMs).coerceIn(0L, targetClip.timelineLengthMs)
+            val sourceOffset = targetClip.sourceOffsetForTimelineOffset(localTimeline)
+            selectedClip = targetIndex
+            player?.seekTo(targetIndex, sourceOffset)
+            return
+        }
         var remaining = positionMs.coerceIn(0L, clipState.sumOf { it.lengthMs })
         var targetIndex = clipState.lastIndex
         var localPosition = clipState.last().lengthMs
@@ -1641,15 +1655,27 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 val index = exo.currentMediaItemIndex
-                playhead = if (index in clipState.indices) {
+                val primaryTrack = editorProject.videoTracks.firstOrNull().orEmpty().sortedBy { it.timelineStartMs }
+                val modelClip = primaryTrack.getOrNull(index)
+                playhead = if (index in clipState.indices && modelClip != null) {
                     if (selectedClip != index) {
+                        val desiredTimelineOffset = (playhead - modelClip.timelineStartMs)
+                            .coerceIn(0L, modelClip.timelineLengthMs)
+                        val desiredSourceOffset = modelClip.sourceOffsetForTimelineOffset(desiredTimelineOffset)
+                        if (kotlin.math.abs(exo.currentPosition - desiredSourceOffset) > 350L) {
+                            exo.seekTo(index, desiredSourceOffset)
+                        }
                         selectedClip = index
                         clipState.getOrNull(index)?.let { clip ->
                             exo.volume = if (clip.muted) 0f else clip.volume
                             applySelectedPreviewEffects()
                         }
                     }
-                    clipState.take(index).sumOf { it.lengthMs } + (exo.currentPosition / clipState[index].speed).toLong()
+                    val sourceOffset = exo.currentPosition.coerceIn(0L, modelClip.sourceLengthMs)
+                    val globalPosition = modelClip.timelineStartMs + modelClip.timelineOffsetForSourceOffset(sourceOffset)
+                    val timelineEnd = editorProject.videoTracks.flatten().maxOfOrNull { it.timelineEndMs } ?: globalPosition
+                    if (globalPosition >= timelineEnd && exo.isPlaying) exo.pause()
+                    globalPosition.coerceAtMost(timelineEnd)
                 } else 0L
                 delay(100L)
             }
@@ -1659,7 +1685,8 @@ class MainActivity : ComponentActivity() {
             TimelineRenderPlanner.at(editorProject, playhead)
         }
         LaunchedEffect(selected?.id, selected?.speed) { exo.setPlaybackSpeed(selected?.speed ?: 1f) }
-        val total = clipState.sumOf { it.lengthMs }.coerceAtLeast(1L)
+        val total = (editorProject.videoTracks.flatten().maxOfOrNull { it.timelineEndMs }
+            ?: clipState.sumOf { it.lengthMs }).coerceAtLeast(1L)
         var activeTool by remember { mutableStateOf("Edit") }
         var timelineZoom by remember { mutableStateOf(1f) }
         var draftIn by remember(selected?.id, selected?.inMs) { mutableLongStateOf(selected?.inMs ?: 0L) }
