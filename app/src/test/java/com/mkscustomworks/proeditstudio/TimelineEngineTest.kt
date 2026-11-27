@@ -115,6 +115,8 @@ class TimelineEngineTest {
         val updated = ramped.videoTracks.flatten().single()
         assertEquals(7_500L, updated.timelineLengthMs)
         assertEquals(5_000L, updated.sourceOffsetForTimelineOffset(5_000L))
+        assertEquals(5_000L, updated.timelineOffsetForSourceOffset(5_000L))
+        assertEquals(6_250L, updated.timelineOffsetForSourceOffset(7_500L))
     }
 
     @Test fun snapFindsNearbyClipEdgesAndLeavesDistantPositionsAlone() {
