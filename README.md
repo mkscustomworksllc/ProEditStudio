@@ -42,3 +42,11 @@ Native, offline-first Android video editor. The product target is a polished, lo
 ## Engineering status
 
 The current APK is an early prototype, not feature complete. The editing data model and immutable timeline operation/history layer are being established before the rendering and interface layers are expanded. Each feature must be validated in both preview and rendered output before it is marked complete.
+
+## Current implementation increment — multi-track editing core
+
+The `TimelineEngine` now provides immutable operations for inserting/appending/moving/trimming/splitting/duplicating/deleting video clips; adding/moving/trimming/mixing/deleting audio clips; managing text and image-overlay layers; and applying video transform, speed, transition, color, aspect-ratio, export-setting, and playhead edits. Operations return project snapshots intended to be committed through `ProjectHistory`.
+
+Unit tests cover split continuity, ripple deletion, insert behavior, audio mix clamping, and undo/redo. CI runs the unit test task before packaging.
+
+**Important:** these are editing-model operations, not a claim that the corresponding UI, preview renderer, and export renderer are already integrated. The existing screen/export path is still an early prototype. Do not distribute this increment as the finished editor.
