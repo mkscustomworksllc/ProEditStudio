@@ -332,12 +332,20 @@ class MainActivity : ComponentActivity() {
             val clipping = MediaItem.ClippingConfiguration.Builder().setStartPositionMs(clip.inMs).setEndPositionMs(clip.outMs).build()
             val item = MediaItem.Builder().setUri(Uri.parse(clip.uri)).setClippingConfiguration(clipping).build()
             val builder = EditedMediaItem.Builder(item)
+            val videoEffects = mutableListOf<androidx.media3.common.Effect>()
+            // Normalize large source videos before encoding. Qualcomm mobile encoders commonly
+            // reject 8K HEVC configurations; a 1080-line output keeps exports broadly compatible.
+            videoEffects.add(androidx.media3.effect.Presentation.createForHeight(
+                1080, androidx.media3.effect.Presentation.LAYOUT_SCALE_TO_FIT
+            ))
+            val overlayEffects = mutableListOf<androidx.media3.effect.TextureOverlay>()
             if (overlayText.isNotBlank()) {
                 val styled = android.text.SpannableString(overlayText)
                 styled.setSpan(android.text.style.ForegroundColorSpan(android.graphics.Color.WHITE), 0, styled.length, android.text.SpannableString.SPAN_EXCLUSIVE_EXCLUSIVE)
                 val overlay = androidx.media3.effect.TextOverlay.createStaticTextOverlay(styled)
-                builder.setEffects(androidx.media3.transformer.Effects(emptyList(), listOf(androidx.media3.effect.OverlayEffect(listOf(overlay)))))
+                overlayEffects.add(androidx.media3.effect.OverlayEffect(listOf(overlay)))
             }
+            builder.setEffects(androidx.media3.transformer.Effects(videoEffects, overlayEffects))
             builder.build()
         }
         val videoSequence = EditedMediaItemSequence.withAudioAndVideoFrom(edited)
@@ -360,7 +368,10 @@ class MainActivity : ComponentActivity() {
         exporting = true
         status = "Preparing export…"
         exportProgress = 0f
-        val transformer = Transformer.Builder(this).addListener(object : Transformer.Listener {
+        val transformer = Transformer.Builder(this)
+            // H.264 is much more widely supported by Android hardware encoders than 8K HEVC.
+            .setVideoMimeType(androidx.media3.common.MimeTypes.VIDEO_H264)
+            .addListener(object : Transformer.Listener {
             override fun onCompleted(composition: Composition, exportResult: ExportResult) {
                 runOnUiThread {
                     try {
