@@ -32,6 +32,7 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import androidx.media3.common.util.UnstableApi
@@ -73,6 +74,7 @@ class MainActivity : Activity() {
     private var overlayText: String = ""
     private lateinit var clipListPanel: LinearLayout
     private var durationMs = 0L
+    private var transitionFadeBoundary = -1
     private var trimStartMs = 0L
     private var trimEndMs = 0L
     private var isScrubbing = false
@@ -87,13 +89,19 @@ class MainActivity : Activity() {
         override fun run() {
             val p = player
             if (p != null && durationMs > 0 && !isScrubbing) {
-                val position = p.currentPosition.coerceAtLeast(0L)
+                val windowIndex = p.currentMediaItemIndex.coerceAtLeast(0)
+                val windowPosition = p.currentPosition.coerceAtLeast(0L)
+                val position = projectPositionMs(p, windowIndex, windowPosition)
                 timeline.progress = ((position.toDouble() / durationMs) * 1000).toInt().coerceIn(0, 1000)
                 timeLabel.text = "${formatTime(position)} / ${formatTime(durationMs)}"
-                if (trimEndMs > 0 && position >= trimEndMs && p.isPlaying) {
-                    p.pause()
-                    p.seekTo(trimStartMs)
-                    playButton.text = "Play"
+                val windowDuration = getWindowDurationMs(p, windowIndex)
+                val remaining = windowDuration - windowPosition
+                if (p.isPlaying && windowIndex < clipUris.lastIndex &&
+                    transitionTypes[windowIndex] == "Fade" && remaining in 1..350 &&
+                    transitionFadeBoundary != windowIndex) {
+                    transitionFadeBoundary = windowIndex
+                    playerView.animate().cancel()
+                    playerView.animate().alpha(0f).setDuration(remaining.coerceAtLeast(100L)).start()
                 }
             }
             handler.postDelayed(this, 250)
@@ -245,7 +253,7 @@ class MainActivity : Activity() {
                 override fun onStopTrackingTouch(seekBar: SeekBar?) {
                     isScrubbing = false
                     val target = (durationMs * ((seekBar?.progress ?: 0) / 1000.0)).toLong()
-                    player?.seekTo(target.coerceIn(0L, durationMs))
+                    player?.let { seekProjectPosition(it, target.coerceIn(0L, durationMs)) }
                 }
                 override fun onProgressChanged(seekBar: SeekBar?, value: Int, fromUser: Boolean) { }
             })
@@ -325,7 +333,7 @@ class MainActivity : Activity() {
         exo.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_READY) {
-                    durationMs = exo.duration.coerceAtLeast(0L)
+                    updateProjectDuration(exo)
                     trimEndMs = durationMs
                     trimStartSeek.isEnabled = clipUris.size == 1
                     trimEndSeek.isEnabled = clipUris.size == 1
@@ -334,6 +342,22 @@ class MainActivity : Activity() {
                 } else if (playbackState == Player.STATE_ENDED) {
                     playButton.text = "Play"
                 }
+            }
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                selectedClipIndex = exo.currentMediaItemIndex.coerceIn(0, (clipUris.size - 1).coerceAtLeast(0))
+                if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO && selectedClipIndex > 0 &&
+                    transitionTypes[selectedClipIndex - 1] == "Fade") {
+                    playerView.alpha = 0f
+                    playerView.animate().alpha(1f).setDuration(350L).start()
+                } else {
+                    playerView.animate().cancel()
+                    playerView.alpha = 1f
+                }
+                transitionFadeBoundary = -1
+                refreshClipList()
+            }
+            override fun onTimelineChanged(timeline: Timeline, reason: Int) {
+                updateProjectDuration(exo)
             }
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                 statusLabel.text = "Couldn't play this video format: ${error.message ?: "unknown error"}"
@@ -486,26 +510,31 @@ class MainActivity : Activity() {
                 cards.addView(slot, LinearLayout.LayoutParams(dp(48), dp(76)))
             }
         }
-        clipListPanel.addView(makeText("Hold a clip and drag it onto another clip to change the order.", 11f, Color.LTGRAY).apply {
+        clipListPanel.addView(makeText("Tap a clip to jump to it. Hold and drag to reorder. Fade plays through black between clips.", 11f, Color.LTGRAY).apply {
             setPadding(0, dp(8), 0, dp(8))
         })
         clipListPanel.addView(makeButton("＋ Add more clips") { openVideoPicker() }, matchWidth())
     }
 
     private fun chooseTransition(boundary: Int) {
-        val choices = arrayOf("None", "Fade", "Dissolve", "Blur")
+        val choices = arrayOf("None", "Fade")
         android.app.AlertDialog.Builder(this)
             .setTitle("Transition between clips ${boundary + 1} and ${boundary + 2}")
             .setItems(choices) { _, which ->
                 val choice = choices[which]
                 if (choice == "None") transitionTypes.remove(boundary) else transitionTypes[boundary] = choice
+                transitionFadeBoundary = -1
+                playerView.animate().cancel()
+                playerView.alpha = 1f
                 refreshClipList()
-                Toast.makeText(this, if (choice == "None") "Transition removed" else "${choice} marker selected. Transition rendering is not enabled yet.", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, if (choice == "None") "Transition removed" else "Fade preview enabled between these clips.", Toast.LENGTH_LONG).show()
             }.show()
     }
 
     private fun rebuildPlaylist() {
         val exo = player ?: return
+        transitionTypes.clear()
+        transitionFadeBoundary = -1
         exo.setMediaItems(clipUris.map { MediaItem.fromUri(it) })
         exo.prepare()
         exo.seekToDefaultPosition(0)
@@ -514,6 +543,58 @@ class MainActivity : Activity() {
         trimStartMs = 0L
         trimEndMs = 0L
         refreshClipList()
+    }
+
+    private fun getWindowDurationMs(exo: ExoPlayer, index: Int): Long {
+        if (index !in 0 until exo.currentTimeline.windowCount) return 0L
+        val value = exo.currentTimeline.getWindow(index, Timeline.Window()).durationMs
+        return if (value == androidx.media3.common.C.TIME_UNSET) 0L else value.coerceAtLeast(0L)
+    }
+
+    private fun updateProjectDuration(exo: ExoPlayer) {
+        val count = exo.currentTimeline.windowCount
+        if (count == 0) return
+        var total = 0L
+        for (i in 0 until count) {
+            val itemDuration = getWindowDurationMs(exo, i)
+            if (itemDuration <= 0L) return
+            total += itemDuration
+        }
+        if (total > 0L) {
+            durationMs = total
+            if (clipUris.size == 1) {
+                trimEndMs = durationMs
+                if (::trimEndSeek.isInitialized) syncTrimControls()
+            }
+        }
+    }
+
+    private fun projectPositionMs(exo: ExoPlayer, index: Int, localPositionMs: Long): Long {
+        var elapsed = 0L
+        for (i in 0 until index.coerceAtMost(exo.currentTimeline.windowCount)) {
+            elapsed += getWindowDurationMs(exo, i)
+        }
+        return (elapsed + localPositionMs).coerceIn(0L, durationMs)
+    }
+
+    private fun seekProjectPosition(exo: ExoPlayer, projectPositionMs: Long) {
+        var remaining = projectPositionMs.coerceAtLeast(0L)
+        val count = exo.currentTimeline.windowCount
+        for (i in 0 until count) {
+            val itemDuration = getWindowDurationMs(exo, i)
+            if (itemDuration > 0L && remaining < itemDuration) {
+                selectedClipIndex = i
+                exo.seekTo(i, remaining)
+                refreshClipList()
+                return
+            }
+            remaining -= itemDuration
+        }
+        if (count > 0) {
+            selectedClipIndex = count - 1
+            exo.seekTo(count - 1, 0L)
+            refreshClipList()
+        }
     }
 
     private fun syncTrimControls() {
