@@ -30,7 +30,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.verticalScroll
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
@@ -404,12 +404,6 @@ class MainActivity : ComponentActivity() {
                         exporting = false
                         status = "Gallery save failed: ${e.message}"
                     }
-                }
-            }
-            override fun onProgress(composition: Composition, progress: androidx.media3.transformer.ProgressHolder) {
-                runOnUiThread {
-                    exportProgress = (progress.progress / 100f).coerceIn(0f, 1f)
-                    status = "Exporting… ${progress.progress.coerceIn(0, 100)}%"
                 }
             }
             override fun onError(composition: Composition, exportResult: ExportResult, exportException: ExportException) {
