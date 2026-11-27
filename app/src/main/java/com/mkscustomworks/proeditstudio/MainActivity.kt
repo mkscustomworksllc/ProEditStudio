@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -389,7 +390,7 @@ class MainActivity : ComponentActivity() {
         val selected = clipState.getOrNull(selectedClip)
         val totalDuration = clipState.sumOf { it.lengthMs }
         Column(
-            modifier = Modifier.fillMaxSize().background(Color(0xFF090D12)).padding(horizontal = 14.dp, vertical = 10.dp),
+            modifier = Modifier.fillMaxSize().background(Color(0xFF090D12)).safeDrawingPadding().padding(horizontal = 14.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
@@ -480,8 +481,8 @@ class MainActivity : ComponentActivity() {
             }
 
             if (selected != null) {
-                var draftIn by remember(selected.id) { mutableLongStateOf(selected.inMs) }
-                var draftOut by remember(selected.id) { mutableLongStateOf(selected.outMs) }
+                var draftIn by remember(selected.id, selected.inMs, selected.outMs) { mutableLongStateOf(selected.inMs) }
+                var draftOut by remember(selected.id, selected.inMs, selected.outMs) { mutableLongStateOf(selected.outMs) }
                 Column(
                     modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xFF151B23)).padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
