@@ -1,0 +1,78 @@
+package com.mkscustomworks.proeditstudio
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class TimelineEngineTest {
+    private fun projectWithTwoClips(): EditorProject {
+        val first = VideoClip(sourceUri = "content://video/one", sourceDurationMs = 10_000L)
+        val second = VideoClip(
+            sourceUri = "content://video/two",
+            sourceDurationMs = 5_000L,
+            timelineStartMs = 10_000L
+        )
+        return EditorProject(videoTracks = listOf(listOf(first, second)))
+    }
+
+    @Test fun splitCreatesTwoSourceContiguousClips() {
+        val project = projectWithTwoClips()
+        val first = project.videoTracks.first().first()
+        val split = TimelineEngine.splitVideo(project, first.id, 4_000L)
+        val clips = split.videoTracks.first()
+        assertEquals(3, clips.size)
+        assertEquals(4_000L, clips[0].sourceOutMs)
+        assertEquals(4_000L, clips[1].sourceInMs)
+        assertEquals(10_000L, clips[1].sourceOutMs)
+        assertEquals(4_000L, clips[1].timelineStartMs)
+    }
+
+    @Test fun rippleDeleteClosesGapWithoutChangingFollowingClipLength() {
+        val project = projectWithTwoClips()
+        val first = project.videoTracks.first().first()
+        val result = TimelineEngine.deleteVideo(project, first.id, ripple = true)
+        val remaining = result.videoTracks.first().single()
+        assertEquals(0L, remaining.timelineStartMs)
+        assertEquals(5_000L, remaining.sourceLengthMs)
+    }
+
+    @Test fun insertVideoPushesFollowingClipsForward() {
+        val project = projectWithTwoClips()
+        val inserted = VideoClip(sourceUri = "content://video/insert", sourceDurationMs = 2_000L)
+        val result = TimelineEngine.insertVideo(project, inserted, atMs = 0L)
+        val clips = result.videoTracks.first().sortedBy { it.timelineStartMs }
+        assertEquals(0L, clips[0].timelineStartMs)
+        assertEquals(2_000L, clips[1].timelineStartMs)
+        assertEquals(12_000L, clips[2].timelineStartMs)
+    }
+
+    @Test fun audioMixControlsAreClampedAndPersisted() {
+        val audio = AudioClip(sourceUri = "content://audio/music", sourceDurationMs = 8_000L)
+        val withAudio = TimelineEngine.addAudio(EditorProject(), audio)
+        val mixed = TimelineEngine.setAudioMix(
+            withAudio, audio.id, volume = 3f, muted = true, fadeInMs = 1_000L, fadeOutMs = 2_000L
+        )
+        val result = mixed.audioTracks.single().single()
+        assertEquals(2f, result.volume)
+        assertTrue(result.muted)
+        assertEquals(1_000L, result.fadeInMs)
+        assertEquals(2_000L, result.fadeOutMs)
+    }
+
+    @Test fun projectHistoryUndoesAndRedoesTimelineEdits() {
+        val initial = EditorProject()
+        val history = ProjectHistory(initial)
+        val clip = VideoClip(sourceUri = "content://video/one", sourceDurationMs = 3_000L)
+        history.commit(TimelineEngine.addAudio(initial, AudioClip(
+            sourceUri = "content://audio/one", sourceDurationMs = 3_000L
+        )))
+        assertTrue(history.canUndo)
+        history.undo()
+        assertTrue(history.current.audioTracks.isEmpty())
+        assertFalse(history.canUndo)
+        history.redo()
+        assertEquals(1, history.current.audioTracks.size)
+        assertEquals(3_000L, clip.sourceDurationMs)
+    }
+}
