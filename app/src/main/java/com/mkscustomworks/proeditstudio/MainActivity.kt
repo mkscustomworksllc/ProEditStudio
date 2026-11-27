@@ -1,96 +1,374 @@
 package com.mkscustomworks.proeditstudio
 
 import android.app.Activity
+import android.content.ContentValues
 import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
+import android.os.Environment
+import android.os.Handler
+import android.os.Looper
+import android.provider.MediaStore
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.SeekBar
 import android.widget.TextView
+import android.widget.Toast
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.PlayerView
+import androidx.media3.transformer.Composition
+import androidx.media3.transformer.EditedMediaItem
+import androidx.media3.transformer.ExportException
+import androidx.media3.transformer.ExportResult
+import androidx.media3.transformer.Transformer
+import java.io.File
+import java.io.FileInputStream
+import java.io.OutputStream
+import java.util.Locale
 
 class MainActivity : Activity() {
-    private lateinit var selectedMedia: TextView
+    private lateinit var root: LinearLayout
+    private lateinit var playerView: PlayerView
+    private lateinit var timeline: SeekBar
+    private lateinit var timeLabel: TextView
+    private lateinit var clipLabel: TextView
+    private lateinit var statusLabel: TextView
+    private lateinit var exportButton: Button
+    private lateinit var playButton: Button
+    private lateinit var progress: ProgressBar
+    private var player: ExoPlayer? = null
+    private var selectedUri: Uri? = null
+    private var durationMs = 0L
+    private var trimStartMs = 0L
+    private var trimEndMs = 0L
+    private var isScrubbing = false
+    private var transformer: Transformer? = null
+    private val handler = Handler(Looper.getMainLooper())
+    private val ticker = object : Runnable {
+        override fun run() {
+            val p = player
+            if (p != null && durationMs > 0 && !isScrubbing) {
+                val position = p.currentPosition.coerceAtLeast(0L)
+                timeline.progress = ((position.toDouble() / durationMs) * 1000).toInt().coerceIn(0, 1000)
+                timeLabel.text = "${formatTime(position)} / ${formatTime(durationMs)}"
+                if (trimEndMs > 0 && position >= trimEndMs && p.isPlaying) {
+                    p.pause()
+                    p.seekTo(trimStartMs)
+                    playButton.text = "Play"
+                }
+            }
+            handler.postDelayed(this, 250)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        showHome()
+        handler.post(ticker)
+    }
 
-        val root = LinearLayout(this).apply {
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    private fun makeText(value: String, size: Float = 14f, color: Int = Color.WHITE): TextView =
+        TextView(this).apply {
+            text = value
+            textSize = size
+            setTextColor(color)
+        }
+
+    private fun makeButton(value: String, action: () -> Unit): Button =
+        Button(this).apply {
+            text = value
+            isAllCaps = false
+            setOnClickListener { action() }
+        }
+
+    private fun baseScreen(titleText: String) {
+        root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(28, 36, 28, 28)
-            setBackgroundColor(Color.rgb(17, 20, 26))
-            gravity = Gravity.TOP
+            setPadding(dp(16), dp(18), dp(16), dp(20))
+            setBackgroundColor(Color.rgb(15, 18, 24))
         }
-
-        val title = TextView(this).apply {
-            text = "ProEditStudio"
-            textSize = 30f
-            setTextColor(Color.WHITE)
-        }
+        val title = makeText(titleText, 25f)
+        title.setTypeface(null, android.graphics.Typeface.BOLD)
         root.addView(title)
-
-        val subtitle = TextView(this).apply {
-            text = "Your video workspace. Built for offline editing."
-            textSize = 15f
-            setTextColor(Color.LTGRAY)
-            setPadding(0, 8, 0, 28)
-        }
+        val subtitle = makeText("Offline-first video editing", 13f, Color.LTGRAY)
+        subtitle.setPadding(0, dp(3), 0, dp(16))
         root.addView(subtitle)
-
-        val importButton = Button(this).apply {
-            text = "Import video"
-            setOnClickListener { openVideoPicker() }
-        }
-        root.addView(importButton, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT
-        ))
-
-        selectedMedia = TextView(this).apply {
-            text = "No video selected yet."
-            textSize = 14f
-            setTextColor(Color.WHITE)
-            setPadding(0, 20, 0, 20)
-        }
-        root.addView(selectedMedia)
-
-        val status = TextView(this).apply {
-            text = "Early development build\n\nThe next milestone is the editing workspace: preview, timeline, clip trimming, and export."
-            textSize = 14f
-            setTextColor(Color.rgb(185, 194, 207))
-            setPadding(0, 24, 0, 0)
-        }
-        root.addView(status)
-
         setContentView(root)
     }
+
+    private fun showHome() {
+        baseScreen("ProEditStudio")
+        root.addView(makeText("Create a new video project", 18f))
+        root.addView(makeText("Import a video from your phone to start editing. Your source video stays on your device.", 14f, Color.LTGRAY).apply {
+            setPadding(0, dp(8), 0, dp(20))
+        })
+        root.addView(makeButton("＋  Import video") { openVideoPicker() }, matchWidth())
+        root.addView(makeText("Current tools", 17f).apply { setPadding(0, dp(28), 0, dp(8)) })
+        root.addView(makeText("• Video preview and playback\n• Timeline scrubbing\n• Set trim start and end\n• Export trimmed MP4 to your gallery\n\nMore editing tools will be added in later builds.", 14f, Color.rgb(190, 198, 210)))
+    }
+
+    private fun matchWidth(): LinearLayout.LayoutParams =
+        LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
 
     private fun openVideoPicker() {
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "video/*"
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
         }
         startActivityForResult(intent, REQUEST_VIDEO)
     }
 
-    @Deprecated("Uses the platform document picker for broad Android compatibility")
+    @Deprecated("Uses Android document picker for broad device compatibility")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == REQUEST_VIDEO && resultCode == RESULT_OK) {
-            val uri: Uri? = data?.data
-            if (uri != null) {
-                contentResolver.takePersistableUriPermission(
-                    uri,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION
-                )
-                selectedMedia.text = "Selected video:\n$uri"
-            }
+            val uri = data?.data ?: return
+            try {
+                contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            } catch (_: SecurityException) { }
+            selectedUri = uri
+            openEditor(uri)
         }
     }
 
-    companion object {
-        private const val REQUEST_VIDEO = 1001
+    private fun openEditor(uri: Uri) {
+        player?.release()
+        durationMs = 0L
+        trimStartMs = 0L
+        trimEndMs = 0L
+        baseScreen("Video editor")
+        val topRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        topRow.addView(makeButton("‹ Projects") { player?.release(); player = null; showHome() }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        topRow.addView(makeText("DRAFT PROJECT", 11f, Color.rgb(130, 190, 255)), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        root.addView(topRow)
+
+        playerView = PlayerView(this).apply {
+            useController = false
+            setBackgroundColor(Color.BLACK)
+        }
+        root.addView(playerView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(220)).apply {
+            topMargin = dp(8)
+            bottomMargin = dp(10)
+        })
+
+        val controls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+        playButton = makeButton("Play") {
+            val p = player ?: return@makeButton
+            if (p.isPlaying) {
+                p.pause()
+                playButton.text = "Play"
+            } else {
+                if (trimEndMs > 0 && p.currentPosition >= trimEndMs) p.seekTo(trimStartMs)
+                p.play()
+                playButton.text = "Pause"
+            }
+        }
+        controls.addView(playButton, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        controls.addView(makeButton("Restart") {
+            player?.seekTo(trimStartMs)
+            player?.pause()
+            playButton.text = "Play"
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        root.addView(controls)
+
+        timeLabel = makeText("00:00 / 00:00", 12f, Color.LTGRAY)
+        timeLabel.setPadding(0, dp(8), 0, 0)
+        root.addView(timeLabel)
+        timeline = SeekBar(this).apply {
+            max = 1000
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onStartTrackingTouch(seekBar: SeekBar?) { isScrubbing = true }
+                override fun onStopTrackingTouch(seekBar: SeekBar?) {
+                    isScrubbing = false
+                    val target = (durationMs * ((seekBar?.progress ?: 0) / 1000.0)).toLong()
+                    player?.seekTo(target.coerceIn(0L, durationMs))
+                }
+                override fun onProgressChanged(seekBar: SeekBar?, value: Int, fromUser: Boolean) { }
+            })
+        }
+        root.addView(timeline)
+
+        root.addView(makeText("TRIM CLIP", 16f).apply {
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            setPadding(0, dp(14), 0, dp(4))
+        })
+        clipLabel = makeText("Start 00:00   •   End 00:00", 13f, Color.LTGRAY)
+        root.addView(clipLabel)
+        val trimRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        trimRow.addView(makeButton("Set start here") { setTrimStart() }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        trimRow.addView(makeButton("Set end here") { setTrimEnd() }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        root.addView(trimRow)
+
+        root.addView(makeText("EXPORT", 16f).apply {
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            setPadding(0, dp(18), 0, dp(4))
+        })
+        root.addView(makeText("MP4 video • H.264 • Original frame size and frame rate", 12f, Color.LTGRAY))
+        exportButton = makeButton("Export video to gallery") { exportVideo() }
+        root.addView(exportButton, matchWidth().apply { topMargin = dp(8) })
+        progress = ProgressBar(this).apply { visibility = View.GONE; isIndeterminate = true }
+        root.addView(progress)
+        statusLabel = makeText("Loading video…", 12f, Color.rgb(155, 205, 255))
+        statusLabel.setPadding(0, dp(8), 0, 0)
+        root.addView(statusLabel)
+
+        val exo = ExoPlayer.Builder(this).build()
+        player = exo
+        playerView.player = exo
+        exo.setMediaItem(MediaItem.fromUri(uri))
+        exo.prepare()
+        exo.addListener(object : Player.Listener {
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_READY) {
+                    durationMs = exo.duration.coerceAtLeast(0L)
+                    trimEndMs = durationMs
+                    refreshTrimLabel()
+                    statusLabel.text = "Video ready. Set your trim points, then export."
+                } else if (playbackState == Player.STATE_ENDED) {
+                    playButton.text = "Play"
+                }
+            }
+            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                statusLabel.text = "Couldn't play this video format: ${error.message ?: "unknown error"}"
+            }
+        })
     }
+
+    private fun setTrimStart() {
+        val position = player?.currentPosition ?: 0L
+        if (durationMs <= 0) return
+        if (position >= trimEndMs) {
+            Toast.makeText(this, "Start must be before the end point.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        trimStartMs = position
+        refreshTrimLabel()
+    }
+
+    private fun setTrimEnd() {
+        val position = player?.currentPosition ?: 0L
+        if (durationMs <= 0) return
+        if (position <= trimStartMs) {
+            Toast.makeText(this, "End must be after the start point.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        trimEndMs = position
+        refreshTrimLabel()
+    }
+
+    private fun refreshTrimLabel() {
+        if (::clipLabel.isInitialized) {
+            clipLabel.text = "Start ${formatTime(trimStartMs)}   •   End ${formatTime(trimEndMs)}   •   ${formatTime((trimEndMs - trimStartMs).coerceAtLeast(0L))}"
+        }
+    }
+
+    private fun exportVideo() {
+        val uri = selectedUri ?: return
+        if (durationMs <= 0L || trimEndMs <= trimStartMs) {
+            Toast.makeText(this, "Wait for the video to load and check your trim points.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val outputDir = getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: cacheDir
+        val outputFile = File(outputDir, "ProEditStudio_${System.currentTimeMillis()}.mp4")
+        exportButton.isEnabled = false
+        progress.visibility = View.VISIBLE
+        statusLabel.text = "Exporting MP4… Keep ProEditStudio open."
+        val clipping = MediaItem.ClippingConfiguration.Builder()
+            .setStartPositionMs(trimStartMs)
+            .setEndPositionMs(trimEndMs)
+            .build()
+        val item = EditedMediaItem.Builder(
+            MediaItem.Builder().setUri(uri).setClippingConfiguration(clipping).build()
+        ).build()
+        val engine = Transformer.Builder(this)
+            .addListener(object : Transformer.Listener {
+                override fun onCompleted(composition: Composition, exportResult: ExportResult) {
+                    runOnUiThread {
+                        try {
+                            val saved = copyToGallery(outputFile)
+                            statusLabel.text = if (saved != null) "Export complete! Saved to Movies/ProEditStudio." else "Export complete. File saved in app storage."
+                            Toast.makeText(this@MainActivity, "Video export complete", Toast.LENGTH_LONG).show()
+                            exportButton.isEnabled = true
+                            progress.visibility = View.GONE
+                            if (saved != null) {
+                                val share = Intent(Intent.ACTION_SEND).apply {
+                                    type = "video/mp4"
+                                    putExtra(Intent.EXTRA_STREAM, saved)
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                }
+                                statusLabel.setOnClickListener { startActivity(Intent.createChooser(share, "Share exported video")) }
+                                statusLabel.text = "Export complete! Saved to Movies/ProEditStudio. Tap here to share."
+                            }
+                        } catch (e: Exception) {
+                            statusLabel.text = "Export finished, but gallery save failed: ${e.message}"
+                            exportButton.isEnabled = true
+                            progress.visibility = View.GONE
+                        }
+                    }
+                }
+                override fun onError(composition: Composition, exportResult: ExportResult, exportException: ExportException) {
+                    runOnUiThread {
+                        statusLabel.text = "Export failed: ${exportException.message ?: "unsupported video"}"
+                        exportButton.isEnabled = true
+                        progress.visibility = View.GONE
+                        outputFile.delete()
+                    }
+                }
+            }).build()
+        transformer = engine
+        try {
+            engine.start(item, outputFile.absolutePath)
+        } catch (e: Exception) {
+            exportButton.isEnabled = true
+            progress.visibility = View.GONE
+            statusLabel.text = "Couldn't start export: ${e.message}"
+        }
+    }
+
+    private fun copyToGallery(file: File): Uri? {
+        val values = ContentValues().apply {
+            put(MediaStore.Video.Media.DISPLAY_NAME, file.name)
+            put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+            put(MediaStore.Video.Media.RELATIVE_PATH, Environment.DIRECTORY_MOVIES + "/ProEditStudio")
+            put(MediaStore.Video.Media.IS_PENDING, 1)
+        }
+        val uri = contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values) ?: return null
+        try {
+            contentResolver.openOutputStream(uri)?.use { output: OutputStream ->
+                FileInputStream(file).use { input -> input.copyTo(output) }
+            } ?: throw IllegalStateException("Could not open gallery destination")
+            values.clear()
+            values.put(MediaStore.Video.Media.IS_PENDING, 0)
+            contentResolver.update(uri, values, null, null)
+            file.delete()
+            return uri
+        } catch (e: Exception) {
+            contentResolver.delete(uri, null, null)
+            throw e
+        }
+    }
+
+    private fun formatTime(ms: Long): String {
+        val seconds = (ms / 1000).coerceAtLeast(0)
+        return String.format(Locale.US, "%02d:%02d", seconds / 60, seconds % 60)
+    }
+
+    override fun onDestroy() {
+        handler.removeCallbacks(ticker)
+        player?.release()
+        player = null
+        super.onDestroy()
+    }
+
+    companion object { private const val REQUEST_VIDEO = 1001 }
 }
