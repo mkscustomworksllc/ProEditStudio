@@ -18,7 +18,7 @@ android {
         applicationId 'com.mkscustomworks.proeditstudio'
         minSdk 26
         targetSdk 35
-        versionCode (System.getenv('GITHUB_RUN_NUMBER') ?: '2').toString().toInteger()
+        versionCode 2
         versionName '0.2.0'
     }
 
