@@ -12,6 +12,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -29,6 +30,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.verticalScroll
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
@@ -52,12 +54,15 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -75,7 +80,9 @@ import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.Transformer
 import java.io.File
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -461,7 +468,8 @@ class MainActivity : ComponentActivity() {
         val selected = clipState.getOrNull(selectedClip)
         val totalDuration = clipState.sumOf { it.lengthMs }
         Column(
-            modifier = Modifier.fillMaxSize().background(Color(0xFF090D12)).safeDrawingPadding().padding(horizontal = 14.dp, vertical = 10.dp),
+            modifier = Modifier.fillMaxSize().background(Color(0xFF090D12)).safeDrawingPadding()
+                .verticalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
@@ -481,7 +489,7 @@ class MainActivity : ComponentActivity() {
             }
 
             Box(
-                modifier = Modifier.fillMaxWidth().weight(1.1f).clip(RoundedCornerShape(16.dp)).background(Color.Black),
+                modifier = Modifier.fillMaxWidth().height(220.dp).clip(RoundedCornerShape(16.dp)).background(Color.Black),
                 contentAlignment = Alignment.Center
             ) {
                 if (clipState.isEmpty()) {
@@ -538,21 +546,61 @@ class MainActivity : ComponentActivity() {
                 enabled = clipState.isNotEmpty(),
                 modifier = Modifier.fillMaxWidth().height(22.dp)
             )
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().height(92.dp)) {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().height(100.dp)) {
                 itemsIndexed(clipState, key = { _, clip -> clip.id }) { index, clip ->
+                    val thumbnail by produceState<android.graphics.Bitmap?>(
+                        initialValue = null, key1 = clip.uri, key2 = clip.inMs
+                    ) {
+                        value = withContext(Dispatchers.IO) {
+                            val retriever = MediaMetadataRetriever()
+                            try {
+                                retriever.setDataSource(context, Uri.parse(clip.uri))
+                                retriever.getFrameAtTime(clip.inMs * 1000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                            } catch (_: Exception) {
+                                null
+                            } finally {
+                                try { retriever.release() } catch (_: Exception) { }
+                            }
+                        }
+                    }
                     Card(
-                        modifier = Modifier.width(142.dp).fillMaxSize().clickable {
+                        modifier = Modifier.width(150.dp).height(92.dp).clickable {
                             selectedClip = index
                             exo.seekTo(index, 0L)
                             exo.pause()
                         }.then(if (index == selectedClip) Modifier.border(2.dp, Color(0xFF20C5A0), RoundedCornerShape(10.dp)) else Modifier),
-                        colors = CardDefaults.cardColors(containerColor = if (index == selectedClip) Color(0xFF193D3A) else Color(0xFF1B232D)),
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFF1B232D)),
                         shape = RoundedCornerShape(10.dp)
                     ) {
-                        Column(Modifier.padding(9.dp), verticalArrangement = Arrangement.SpaceBetween) {
-                            Text("VIDEO ${index + 1}", color = if (index == selectedClip) Color(0xFF6BE5C8) else Color(0xFFB9C4D1), fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                            Text(timeText(clip.lengthMs), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                            Text("IN ${timeText(clip.inMs)} · OUT ${timeText(clip.outMs)}", color = Color(0xFF9AA7B6), fontSize = 9.sp)
+                        Box(Modifier.fillMaxSize()) {
+                            if (thumbnail != null) {
+                                Image(
+                                    bitmap = thumbnail!!.asImageBitmap(),
+                                    contentDescription = "Video clip ${index + 1} thumbnail",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            } else {
+                                Box(Modifier.fillMaxSize().background(Color(0xFF263341)), contentAlignment = Alignment.Center) {
+                                    Text("VIDEO", color = Color(0xFF9AA7B6), fontSize = 10.sp)
+                                }
+                            }
+                            Column(
+                                modifier = Modifier.fillMaxSize().padding(6.dp),
+                                verticalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    "${index + 1}",
+                                    color = Color.White,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.clip(RoundedCornerShape(5.dp)).background(Color(0xCC090D12)).padding(horizontal = 6.dp, vertical = 3.dp)
+                                )
+                                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(5.dp)).background(Color(0xCC090D12)).padding(horizontal = 5.dp, vertical = 3.dp)) {
+                                    Text(timeText(clip.lengthMs), color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                    Text("${timeText(clip.inMs)} – ${timeText(clip.outMs)}", color = Color(0xFFD5DEE8), fontSize = 8.sp)
+                                }
+                            }
                         }
                     }
                 }
