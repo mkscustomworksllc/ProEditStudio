@@ -92,6 +92,7 @@ class MainActivity : Activity() {
     private var trimStartMs = 0L
     private var trimEndMs = 0L
     private var isScrubbing = false
+    private var lastTimelineLabelUpdateMs = 0L
     private var transformer: Transformer? = null
     private val handler = Handler(Looper.getMainLooper())
     // Decode timeline previews off the UI thread and keep only small, reusable frames in memory.
@@ -106,8 +107,13 @@ class MainActivity : Activity() {
                 val windowIndex = p.currentMediaItemIndex.coerceAtLeast(0)
                 val windowPosition = p.currentPosition.coerceAtLeast(0L)
                 val position = projectPositionMs(p, windowIndex, windowPosition)
-                timeline.progress = ((position.toDouble() / durationMs) * 1000).toInt().coerceIn(0, 1000)
-                timeLabel.text = "${formatTime(position)} / ${formatTime(durationMs)}"
+                // Drive the playhead at display cadence; update text/SeekBar less often to avoid UI churn.
+                val now = android.os.SystemClock.uptimeMillis()
+                if (now - lastTimelineLabelUpdateMs >= 100L || !p.isPlaying) {
+                    timeline.progress = ((position.toDouble() / durationMs) * 1000).toInt().coerceIn(0, 1000)
+                    timeLabel.text = "${formatTime(position)} / ${formatTime(durationMs)}"
+                    lastTimelineLabelUpdateMs = now
+                }
                 if (::timelineViewport.isInitialized) updateTimelinePlayhead(position, p.isPlaying)
                 val windowDuration = getWindowDurationMs(p, windowIndex)
                 val remaining = windowDuration - windowPosition
@@ -124,7 +130,8 @@ class MainActivity : Activity() {
                     playerView.animate().alpha(0f).setDuration(remaining.coerceAtLeast(100L)).start()
                 }
             }
-            handler.postDelayed(this, 250)
+            val activePlayer = player
+            handler.postDelayed(this, if (activePlayer?.isPlaying == true && !isScrubbing) 16L else 120L)
         }
     }
 
@@ -642,7 +649,9 @@ class MainActivity : Activity() {
             .toInt().coerceIn(0, timelineContent.width)
         val desiredScroll = (absoluteX - timelineViewport.width / 2).coerceAtLeast(0)
             .coerceAtMost((timelineContent.width - timelineViewport.width).coerceAtLeast(0))
-        if (playing && timelineScroll.scrollX != desiredScroll) timelineScroll.scrollTo(desiredScroll, 0)
+        if (playing && kotlin.math.abs(timelineScroll.scrollX - desiredScroll) > dp(2)) {
+            timelineScroll.scrollTo(desiredScroll, 0)
+        }
         val visibleX = absoluteX - timelineScroll.scrollX - dp(16)
         timelinePlayhead.translationX = visibleX.toFloat()
         timelinePlayhead.visibility = View.VISIBLE
