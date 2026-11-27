@@ -24,6 +24,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.HorizontalScrollView
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.SeekBar
@@ -73,6 +74,10 @@ class MainActivity : Activity() {
     private val transitionTypes = mutableMapOf<Int, String>()
     private var overlayText: String = ""
     private lateinit var clipListPanel: LinearLayout
+    private lateinit var timelineViewport: FrameLayout
+    private lateinit var timelineScroll: HorizontalScrollView
+    private lateinit var timelineContent: LinearLayout
+    private lateinit var timelinePlayhead: View
     private var durationMs = 0L
     private var transitionFadeBoundary = -1
     private var trimStartMs = 0L
@@ -94,6 +99,7 @@ class MainActivity : Activity() {
                 val position = projectPositionMs(p, windowIndex, windowPosition)
                 timeline.progress = ((position.toDouble() / durationMs) * 1000).toInt().coerceIn(0, 1000)
                 timeLabel.text = "${formatTime(position)} / ${formatTime(durationMs)}"
+                if (::timelineViewport.isInitialized) updateTimelinePlayhead(position, p.isPlaying)
                 val windowDuration = getWindowDurationMs(p, windowIndex)
                 val remaining = windowDuration - windowPosition
                 if (clipUris.size == 1 && trimEndMs > 0L && position >= trimEndMs && p.isPlaying) {
@@ -251,19 +257,7 @@ class MainActivity : Activity() {
         timeLabel = makeText("00:00 / 00:00", 12f, Color.LTGRAY)
         timeLabel.setPadding(0, dp(8), 0, 0)
         root.addView(timeLabel)
-        timeline = SeekBar(this).apply {
-            max = 1000
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onStartTrackingTouch(seekBar: SeekBar?) { isScrubbing = true }
-                override fun onStopTrackingTouch(seekBar: SeekBar?) {
-                    isScrubbing = false
-                    val target = (durationMs * ((seekBar?.progress ?: 0) / 1000.0)).toLong()
-                    player?.let { seekProjectPosition(it, target.coerceIn(0L, durationMs)) }
-                }
-                override fun onProgressChanged(seekBar: SeekBar?, value: Int, fromUser: Boolean) { }
-            })
-        }
-        root.addView(timeline)
+        timeline = SeekBar(this).apply { max = 1000; visibility = View.GONE }
         root.addView(makeText("TIMELINE", 12f, Color.rgb(155, 190, 225)).apply { setPadding(0, dp(12), 0, dp(5)) })
         clipListPanel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(10), dp(8), dp(10), dp(8)); setBackgroundColor(Color.rgb(31, 35, 43)) }
         root.addView(clipListPanel, matchWidth())
@@ -429,15 +423,29 @@ class MainActivity : Activity() {
     private fun refreshClipList() {
         if (!::clipListPanel.isInitialized) return
         clipListPanel.removeAllViews()
-        val strip = HorizontalScrollView(this).apply {
+        timelineViewport = FrameLayout(this)
+        timelineScroll = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
-            clipListPanel.addView(this, matchWidth())
+            clipToPadding = false
         }
-        val cards = LinearLayout(this).apply {
+        timelineContent = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        strip.addView(cards)
+        timelineScroll.addView(timelineContent)
+        timelineViewport.addView(timelineScroll, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        timelinePlayhead = View(this).apply { setBackgroundColor(Color.rgb(255, 65, 75)); elevation = dp(8).toFloat() }
+        timelineViewport.addView(timelinePlayhead, FrameLayout.LayoutParams(dp(2), dp(98), Gravity.TOP or Gravity.LEFT))
+        timelineViewport.setOnTouchListener { _, event ->
+            if (event.action == android.view.MotionEvent.ACTION_UP && durationMs > 0L && timelineContent.width > 0) {
+                val contentX = (event.x + timelineScroll.scrollX).coerceIn(0f, timelineContent.width.toFloat())
+                val target = (durationMs * (contentX / timelineContent.width)).toLong()
+                player?.let { seekProjectPosition(it, target.coerceIn(0L, durationMs)) }
+            }
+            true
+        }
+        clipListPanel.addView(timelineViewport, matchWidth())
+        val cards = timelineContent
         clipUris.forEachIndexed { index, uri ->
             val clipColumn = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
@@ -522,7 +530,7 @@ class MainActivity : Activity() {
     }
 
     private fun chooseTransition(boundary: Int) {
-        val choices = arrayOf("None", "Fade")
+        val choices = arrayOf("None", "Fade", "Dissolve", "Blur", "Wipe")
         android.app.AlertDialog.Builder(this)
             .setTitle("Transition between clips ${boundary + 1} and ${boundary + 2}")
             .setItems(choices) { _, which ->
@@ -532,7 +540,12 @@ class MainActivity : Activity() {
                 playerView.animate().cancel()
                 playerView.alpha = 1f
                 refreshClipList()
-                Toast.makeText(this, if (choice == "None") "Transition removed" else "Fade preview enabled between these clips.", Toast.LENGTH_LONG).show()
+                val message = when (choice) {
+                    "None" -> "Transition removed."
+                    "Fade" -> "Fade-through-black preview enabled."
+                    else -> "$choice selected. Its transition renderer is not implemented yet."
+                }
+                Toast.makeText(this, message, Toast.LENGTH_LONG).show()
             }.show()
     }
 
@@ -548,6 +561,19 @@ class MainActivity : Activity() {
         trimStartMs = 0L
         trimEndMs = 0L
         refreshClipList()
+    }
+
+    private fun updateTimelinePlayhead(positionMs: Long, playing: Boolean) {
+        if (!::timelineViewport.isInitialized || !::timelineContent.isInitialized ||
+            timelineContent.width <= 0 || timelineViewport.width <= 0 || durationMs <= 0L) return
+        val absoluteX = (timelineContent.width * (positionMs.toDouble() / durationMs))
+            .toInt().coerceIn(0, timelineContent.width)
+        val desiredScroll = (absoluteX - timelineViewport.width / 2).coerceAtLeast(0)
+            .coerceAtMost((timelineContent.width - timelineViewport.width).coerceAtLeast(0))
+        if (playing && timelineScroll.scrollX != desiredScroll) timelineScroll.scrollTo(desiredScroll, 0)
+        val visibleX = absoluteX - timelineScroll.scrollX
+        timelinePlayhead.translationX = visibleX.toFloat()
+        timelinePlayhead.visibility = View.VISIBLE
     }
 
     private fun getWindowDurationMs(exo: ExoPlayer, index: Int): Long {
@@ -591,6 +617,7 @@ class MainActivity : Activity() {
                 selectedClipIndex = i
                 exo.seekTo(i, remaining)
                 refreshClipList()
+                updateTimelinePlayhead(projectPositionMs(exo, i, remaining), false)
                 return
             }
             remaining -= itemDuration
@@ -599,6 +626,7 @@ class MainActivity : Activity() {
             selectedClipIndex = count - 1
             exo.seekTo(count - 1, 0L)
             refreshClipList()
+            updateTimelinePlayhead(durationMs, false)
         }
     }
 
