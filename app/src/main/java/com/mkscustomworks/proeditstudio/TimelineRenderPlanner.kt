@@ -85,6 +85,36 @@ object TimelineRenderPlanner {
                 if (trackIndex > 0 && clip.transform == Transform2D()) {
                     transform = transform.copy(x = 0.62f, y = -0.62f, scaleX = 0.34f, scaleY = 0.34f)
                 }
+                // Spatial transitions are evaluated from the same timeline frame used by preview
+                // and export. During a slide, outgoing footage exits left and incoming footage
+                // enters from right. Zoom transitions ease scale in/out without changing clip time.
+                when (transition) {
+                    TransitionKind.SLIDE -> {
+                        val direction = if (previous != null && previous.transitionOut == TransitionKind.SLIDE &&
+                            time < previous.timelineEndMs) 1f else -1f
+                        val travel = if (direction > 0f) 1f - progress else progress
+                        transform = transform.copy(x = (transform.x + direction * travel * 1.5f).coerceIn(-2f, 2f))
+                    }
+                    TransitionKind.ZOOM -> {
+                        val incoming = previous != null && previous.transitionOut == TransitionKind.ZOOM &&
+                            time < previous.timelineEndMs
+                        val factor = if (incoming) 0.72f + 0.28f * progress else 1f - 0.28f * progress
+                        transform = transform.copy(
+                            scaleX = (transform.scaleX * factor).coerceIn(0.05f, 10f),
+                            scaleY = (transform.scaleY * factor).coerceIn(0.05f, 10f)
+                        )
+                    }
+                    TransitionKind.WIPE -> {
+                        // Media3's overlay compositor does not expose a per-input clipping mask;
+                        // use a directional reveal proxy in scale while keeping the alpha ramp
+                        // deterministic. A true edge mask remains a future compositor enhancement.
+                        val incoming = previous != null && previous.transitionOut == TransitionKind.WIPE &&
+                            time < previous.timelineEndMs
+                        val factor = if (incoming) progress.coerceAtLeast(0.02f) else (1f - progress).coerceAtLeast(0.02f)
+                        transform = transform.copy(scaleX = (transform.scaleX * factor).coerceIn(0.05f, 10f))
+                    }
+                    else -> Unit
+                }
                 video += VideoLayerFrame(
                     trackIndex, clip,
                     if (clip.reverse) clip.sourceOutMs - sourceOffset else clip.sourceInMs + sourceOffset,
