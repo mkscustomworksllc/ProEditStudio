@@ -85,7 +85,7 @@ object TimelineRenderPlanner {
                 if (clip.muted || time < clip.timelineStartMs || time >= clip.timelineEndMs) return@mapNotNull null
                 val local = time - clip.timelineStartMs
                 val source = clip.sourceInMs + local
-                var gain = clip.volume.coerceAtLeast(0f)
+                var gain = evaluate(clip.volumeKeyframes, local, clip.volume).coerceAtLeast(0f)
                 if (clip.fadeInMs > 0L && local < clip.fadeInMs) {
                     gain *= (local.toFloat() / clip.fadeInMs).coerceIn(0f, 1f)
                 }
@@ -93,7 +93,6 @@ object TimelineRenderPlanner {
                 if (clip.fadeOutMs > 0L && remaining < clip.fadeOutMs) {
                     gain *= (remaining.toFloat() / clip.fadeOutMs).coerceIn(0f, 1f)
                 }
-                gain *= evaluate(clip.volumeKeyframes, local, 1f).coerceAtLeast(0f)
                 AudioLayerFrame(trackIndex, clip, source, gain.coerceAtLeast(0f))
             }
         }
