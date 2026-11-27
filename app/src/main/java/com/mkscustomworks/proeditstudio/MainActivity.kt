@@ -631,7 +631,7 @@ class MainActivity : ComponentActivity() {
 
     private fun startVoiceover() {
         if (isRecordingVoiceover) return
-        val output = File(cacheDir, "voiceover_${System.currentTimeMillis()}.m4a")
+        val output = File(filesDir, "voiceover_${System.currentTimeMillis()}.m4a")
         try {
             val recorder = MediaRecorder()
             recorder.setAudioSource(MediaRecorder.AudioSource.MIC)
