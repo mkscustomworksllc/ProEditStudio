@@ -458,7 +458,8 @@ class MainActivity : Activity() {
             } else MediaItem.fromUri(clipUri)
             EditedMediaItem.Builder(media).build()
         }
-        val sequence = EditedMediaItemSequence.withAudioAndVideoFrom(editedItems)
+        @Suppress("DEPRECATION")
+        val sequence = EditedMediaItemSequence(editedItems)
         val composition = Composition.Builder(sequence).build()
         val engine = Transformer.Builder(this)
             .addListener(object : Transformer.Listener {
