@@ -305,12 +305,29 @@ object TimelineEngine {
 
     fun setTransition(project: EditorProject, clipId: String, kind: TransitionKind, durationMs: Long): EditorProject {
         var found = false
-        val tracks = project.videoTracks.map { track -> track.map { clip ->
-            if (clip.id == clipId) {
-                found = true
-                clip.copy(transitionOut = kind, transitionDurationMs = durationMs.coerceIn(0L, min(5000L, clip.sourceLengthMs / 2)))
-            } else clip
-        } }
+        val tracks = project.videoTracks.map { track ->
+            val index = track.indexOfFirst { it.id == clipId }
+            if (index < 0) return@map track
+            found = true
+            val ordered = track.sortedBy { it.timelineStartMs }.toMutableList()
+            val targetIndex = ordered.indexOfFirst { it.id == clipId }
+            val target = ordered[targetIndex]
+            val nextDuration = if (kind == TransitionKind.NONE) 0L
+                else durationMs.coerceIn(1L, min(5000L, target.sourceLengthMs / 2))
+            val oldDuration = if (target.transitionOut == TransitionKind.NONE) 0L
+                else target.transitionDurationMs.coerceAtMost(target.timelineLengthMs)
+            ordered[targetIndex] = target.copy(transitionOut = kind, transitionDurationMs = nextDuration)
+            // A transition is a real overlap, not just a decorative flag. Move the next clip
+            // and following clips by the overlap delta while preserving their relative spacing.
+            val delta = oldDuration - nextDuration
+            if (delta != 0L) {
+                for (i in targetIndex + 1 until ordered.size) {
+                    val item = ordered[i]
+                    ordered[i] = item.copy(timelineStartMs = (item.timelineStartMs + delta).coerceAtLeast(0L))
+                }
+            }
+            ordered.sortedBy { it.timelineStartMs }
+        }
         return if (found) project.changed(videoTracks = tracks) else project
     }
 
