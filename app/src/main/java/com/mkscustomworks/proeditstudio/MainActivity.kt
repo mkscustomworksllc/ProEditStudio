@@ -1719,6 +1719,7 @@ class MainActivity : ComponentActivity() {
         val total = (editorProject.videoTracks.flatten().maxOfOrNull { it.timelineEndMs }
             ?: clipState.sumOf { it.lengthMs }).coerceAtLeast(1L)
         var activeTool by remember { mutableStateOf("Edit") }
+        var selectedPipClipId by remember { mutableStateOf<String?>(null) }
         var timelineZoom by remember { mutableStateOf(1f) }
         var draftIn by remember(selected?.id, selected?.inMs) { mutableLongStateOf(selected?.inMs ?: 0L) }
         var draftOut by remember(selected?.id, selected?.outMs) { mutableLongStateOf(selected?.outMs ?: 1L) }
@@ -1947,11 +1948,90 @@ class MainActivity : ComponentActivity() {
                             track.forEach { pipClip ->
                                 Text(
                                     "${timeText(pipClip.timelineStartMs)} · ${pipClip.sourceUri.substringAfterLast('/').take(14)}",
-                                    color = Color(0xFFD5C8F3), fontSize = 9.sp,
+                                    color = if (selectedPipClipId == pipClip.id) Color.White else Color(0xFFD5C8F3),
+                                    fontSize = 9.sp,
                                     modifier = Modifier.clip(RoundedCornerShape(4.dp))
-                                        .background(Color(0xFF302747)).padding(horizontal = 7.dp, vertical = 6.dp)
+                                        .background(if (selectedPipClipId == pipClip.id) Color(0xFF5B4389) else Color(0xFF302747))
+                                        .clickable {
+                                            selectedPipClipId = pipClip.id
+                                            playhead = pipClip.timelineStartMs
+                                            status = "Selected video layer on track V${trackOffset + 2}"
+                                        }
+                                        .padding(horizontal = 7.dp, vertical = 6.dp)
                                 )
                             }
+                        }
+                    }
+                }
+                val selectedPip = editorProject.videoTracks.drop(1).flatten().firstOrNull { it.id == selectedPipClipId }
+                if (selectedPip != null) {
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)
+                        .clip(RoundedCornerShape(7.dp)).background(Color(0xFF191522)).padding(8.dp)) {
+                        Text("PIP layer controls · V-track clip", color = Color(0xFFD5C8F3), fontSize = 10.sp)
+                        var pipStart by remember(selectedPip.id, selectedPip.timelineStartMs) {
+                            mutableStateOf(selectedPip.timelineStartMs.toFloat())
+                        }
+                        var pipIn by remember(selectedPip.id, selectedPip.sourceInMs) {
+                            mutableStateOf(selectedPip.sourceInMs.toFloat())
+                        }
+                        var pipOut by remember(selectedPip.id, selectedPip.sourceOutMs) {
+                            mutableStateOf(selectedPip.sourceOutMs.toFloat())
+                        }
+                        var pipScale by remember(selectedPip.id, selectedPip.transform.scaleX) {
+                            mutableStateOf(if (selectedPip.transform == Transform2D()) 0.34f else selectedPip.transform.scaleX)
+                        }
+                        var pipOpacity by remember(selectedPip.id, selectedPip.transform.opacity) {
+                            mutableStateOf(selectedPip.transform.opacity)
+                        }
+                        Text("Layer start · ${timeText(pipStart.toLong())}", color = Color(0xFFB8C1CC), fontSize = 9.sp)
+                        Slider(value = pipStart, onValueChange = { pipStart = it }, valueRange = 0f..total.toFloat(),
+                            onValueChangeFinished = {
+                                rememberUndo()
+                                editorProject = TimelineEngine.moveVideo(editorProject, selectedPip.id,
+                                    TimelineEngine.snapPosition(editorProject, pipStart.toLong()))
+                                projectHistory.commit(editorProject); saveProject()
+                            })
+                        Text("Source in · ${timeText(pipIn.toLong())}", color = Color(0xFFB8C1CC), fontSize = 9.sp)
+                        Slider(value = pipIn, onValueChange = { pipIn = it.coerceAtMost(pipOut - 100f) },
+                            valueRange = 0f..selectedPip.sourceDurationMs.toFloat(), onValueChangeFinished = {
+                                rememberUndo()
+                                editorProject = TimelineEngine.trimVideo(editorProject, selectedPip.id, pipIn.toLong(), pipOut.toLong())
+                                projectHistory.commit(editorProject); saveProject()
+                            })
+                        Text("Source out · ${timeText(pipOut.toLong())}", color = Color(0xFFB8C1CC), fontSize = 9.sp)
+                        Slider(value = pipOut, onValueChange = { pipOut = it.coerceAtLeast(pipIn + 100f) },
+                            valueRange = 100f..selectedPip.sourceDurationMs.toFloat(), onValueChangeFinished = {
+                                rememberUndo()
+                                editorProject = TimelineEngine.trimVideo(editorProject, selectedPip.id, pipIn.toLong(), pipOut.toLong())
+                                projectHistory.commit(editorProject); saveProject()
+                            })
+                        Text("PIP size · ${(pipScale * 100).toInt()}%", color = Color(0xFFB8C1CC), fontSize = 9.sp)
+                        Slider(value = pipScale, onValueChange = { pipScale = it }, valueRange = 0.1f..1f,
+                            onValueChangeFinished = {
+                                rememberUndo()
+                                val baseTransform = if (selectedPip.transform == Transform2D())
+                                    Transform2D(x = 0.62f, y = -0.62f, scaleX = pipScale, scaleY = pipScale)
+                                else selectedPip.transform.copy(scaleX = pipScale, scaleY = pipScale)
+                                editorProject = TimelineEngine.setVideoTransform(editorProject, selectedPip.id,
+                                    baseTransform.copy(opacity = pipOpacity))
+                                projectHistory.commit(editorProject); saveProject()
+                            })
+                        Text("PIP opacity · ${(pipOpacity * 100).toInt()}%", color = Color(0xFFB8C1CC), fontSize = 9.sp)
+                        Slider(value = pipOpacity, onValueChange = { pipOpacity = it }, valueRange = 0f..1f,
+                            onValueChangeFinished = {
+                                rememberUndo()
+                                val baseTransform = if (selectedPip.transform == Transform2D())
+                                    Transform2D(x = 0.62f, y = -0.62f, scaleX = pipScale, scaleY = pipScale)
+                                else selectedPip.transform.copy(scaleX = pipScale, scaleY = pipScale)
+                                editorProject = TimelineEngine.setVideoTransform(editorProject, selectedPip.id,
+                                    baseTransform.copy(opacity = pipOpacity))
+                                projectHistory.commit(editorProject); saveProject()
+                            })
+                        ToolAction("Delete PIP layer", true) {
+                            rememberUndo()
+                            editorProject = TimelineEngine.deleteVideo(editorProject, selectedPip.id, ripple = false)
+                            selectedPipClipId = null
+                            projectHistory.commit(editorProject); saveProject()
                         }
                     }
                 }
