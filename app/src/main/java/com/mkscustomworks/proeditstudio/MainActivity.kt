@@ -117,6 +117,7 @@ private data class EditorSnapshot(
     val audioVolumes: List<Float>,
     val audioFadeInMs: List<Long>,
     val audioFadeOutMs: List<Long>,
+    val audioLooping: List<Boolean>,
     val overlayText: String,
     val overlayImageUri: String?,
     val overlayScale: Float,
@@ -155,6 +156,7 @@ class MainActivity : ComponentActivity() {
     private val audioTrackVolumes = mutableStateListOf<Float>()
     private val audioTrackFadeInMs = mutableStateListOf<Long>()
     private val audioTrackFadeOutMs = mutableStateListOf<Long>()
+    private val audioTrackLooping = mutableStateListOf<Boolean>()
     private var player: ExoPlayer? = null
     private var activeTransformer: Transformer? = null
     private var activeExportFile: File? = null
@@ -205,6 +207,7 @@ class MainActivity : ComponentActivity() {
         audioVolumes = audioTrackVolumes.toList(),
         audioFadeInMs = audioTrackFadeInMs.toList(),
         audioFadeOutMs = audioTrackFadeOutMs.toList(),
+        audioLooping = audioTrackLooping.toList(),
         overlayText = overlayText,
         overlayImageUri = overlayImageUri,
         overlayScale = overlayScale,
@@ -227,6 +230,8 @@ class MainActivity : ComponentActivity() {
         audioTrackFadeInMs.addAll(snapshot.audioFadeInMs)
         audioTrackFadeOutMs.clear()
         audioTrackFadeOutMs.addAll(snapshot.audioFadeOutMs)
+        audioTrackLooping.clear()
+        audioTrackLooping.addAll(snapshot.audioLooping)
         overlayText = snapshot.overlayText
         restoreOverlayImage(snapshot.overlayImageUri)
         overlayScale = snapshot.overlayScale
@@ -404,6 +409,7 @@ class MainActivity : ComponentActivity() {
         audioTrackVolumes.add(1f)
         audioTrackFadeInMs.add(0L)
         audioTrackFadeOutMs.add(0L)
+        audioTrackLooping.add(false)
         clipState[selectedClip] = clip.copy(muted = true)
         player?.volume = 0f
         saveProject()
@@ -527,6 +533,7 @@ class MainActivity : ComponentActivity() {
             .put("audio_volumes", JSONArray(audioTrackVolumes).toString())
             .put("audio_fade_in", JSONArray(audioTrackFadeInMs).toString())
             .put("audio_fade_out", JSONArray(audioTrackFadeOutMs).toString())
+            .put("audio_looping", JSONArray(audioTrackLooping).toString())
             .put("canvas_ratio", canvasRatio)
             .put("overlay_text", overlayText)
             .put("overlay_image_uri", overlayImageUri)
@@ -553,6 +560,7 @@ class MainActivity : ComponentActivity() {
             .putString("audio_volumes", JSONArray(audioTrackVolumes).toString())
             .putString("audio_fade_in", JSONArray(audioTrackFadeInMs).toString())
             .putString("audio_fade_out", JSONArray(audioTrackFadeOutMs).toString())
+            .putString("audio_looping", JSONArray(audioTrackLooping).toString())
             .putString("audio_uri", audioTrackUris.firstOrNull())
             .putString("canvas_ratio", canvasRatio)
             .putString("overlay_text", overlayText)
@@ -610,6 +618,10 @@ class MainActivity : ComponentActivity() {
         for (i in 0 until fadesOut.length()) audioTrackFadeOutMs.add(fadesOut.optLong(i, 0L).coerceIn(0L, 10_000L))
         while (audioTrackFadeInMs.size < audioTrackUris.size) audioTrackFadeInMs.add(0L)
         while (audioTrackFadeOutMs.size < audioTrackUris.size) audioTrackFadeOutMs.add(0L)
+        audioTrackLooping.clear()
+        val looping = JSONArray(preferences.getString("audio_looping", "[]") ?: "[]")
+        for (i in 0 until looping.length()) audioTrackLooping.add(looping.optBoolean(i, true))
+        while (audioTrackLooping.size < audioTrackUris.size) audioTrackLooping.add(true)
         overlayText = preferences.getString("overlay_text", "") ?: ""
         restoreOverlayImage(preferences.getString("overlay_image_uri", null))
         overlayScale = preferences.getFloat("overlay_scale", 0.28f).coerceIn(0.1f, 0.8f)
@@ -675,6 +687,10 @@ class MainActivity : ComponentActivity() {
         for (i in 0 until fadesOut.length()) audioTrackFadeOutMs.add(fadesOut.optLong(i, 0L).coerceIn(0L, 10_000L))
         while (audioTrackFadeInMs.size < audioTrackUris.size) audioTrackFadeInMs.add(0L)
         while (audioTrackFadeOutMs.size < audioTrackUris.size) audioTrackFadeOutMs.add(0L)
+        audioTrackLooping.clear()
+        val looping = JSONArray(snapshot.optString("audio_looping", "[]"))
+        for (i in 0 until looping.length()) audioTrackLooping.add(looping.optBoolean(i, true))
+        while (audioTrackLooping.size < audioTrackUris.size) audioTrackLooping.add(true)
         canvasRatio = snapshot.optString("canvas_ratio", "Original")
         overlayText = snapshot.optString("overlay_text", "")
         restoreOverlayImage(snapshot.optString("overlay_image_uri", null))
@@ -709,6 +725,7 @@ class MainActivity : ComponentActivity() {
         audioTrackVolumes.clear()
         audioTrackFadeInMs.clear()
         audioTrackFadeOutMs.clear()
+        audioTrackLooping.clear()
         overlayText = ""
         restoreOverlayImage(null)
         overlayScale = 0.28f
@@ -801,6 +818,7 @@ class MainActivity : ComponentActivity() {
             audioTrackVolumes.add(1f)
             audioTrackFadeInMs.add(0L)
             audioTrackFadeOutMs.add(0L)
+            audioTrackLooping.add(false)
             saveProject()
             status = "Voiceover added as a new audio track"
         } else output?.delete()
@@ -896,7 +914,7 @@ class MainActivity : ComponentActivity() {
             sequences.add(
                 EditedMediaItemSequence.withAudioFrom(listOf(audioItem))
                     .buildUpon()
-                    .setIsLooping(true)
+                    .setIsLooping(audioTrackLooping.getOrNull(trackIndex) == true)
                     .build()
             )
         }
@@ -998,6 +1016,7 @@ class MainActivity : ComponentActivity() {
                     audioTrackVolumes.add(1f)
                     audioTrackFadeInMs.add(0L)
                     audioTrackFadeOutMs.add(0L)
+                    audioTrackLooping.add(true)
                 }
                 saveProject()
                 status = "${audioTrackUris.size} local audio track(s) added"
@@ -1012,7 +1031,7 @@ class MainActivity : ComponentActivity() {
                 try {
                     val audioPlayer = ExoPlayer.Builder(context).build()
                     audioPlayer.setMediaItem(MediaItem.fromUri(Uri.parse(uri)))
-                    audioPlayer.repeatMode = Player.REPEAT_MODE_ONE
+                    audioPlayer.repeatMode = if (audioTrackLooping.getOrNull(audioPlayers.size) == true) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
                     audioPlayer.volume = 1f
                     audioPlayer.prepare()
                     audioPlayers.add(audioPlayer)
@@ -1304,8 +1323,8 @@ class MainActivity : ComponentActivity() {
                         ToolAction(if (isRecordingVoiceover) "Stop voiceover" else "Record voiceover", true) {
                             if (isRecordingVoiceover) stopVoiceover() else microphonePermission.launch(android.Manifest.permission.RECORD_AUDIO)
                         }
-                        ToolAction("Remove last", audioTrackUris.isNotEmpty()) { rememberUndo(); audioTrackUris.removeAt(audioTrackUris.lastIndex); if (audioTrackVolumes.isNotEmpty()) audioTrackVolumes.removeAt(audioTrackVolumes.lastIndex); if (audioTrackFadeInMs.isNotEmpty()) audioTrackFadeInMs.removeAt(audioTrackFadeInMs.lastIndex); if (audioTrackFadeOutMs.isNotEmpty()) audioTrackFadeOutMs.removeAt(audioTrackFadeOutMs.lastIndex); saveProject(); status = "Audio track removed" }
-                        ToolAction("Remove all", audioTrackUris.isNotEmpty()) { rememberUndo(); audioTrackUris.clear(); audioTrackVolumes.clear(); audioTrackFadeInMs.clear(); audioTrackFadeOutMs.clear(); saveProject(); status = "All audio tracks removed" }
+                        ToolAction("Remove last", audioTrackUris.isNotEmpty()) { rememberUndo(); audioTrackUris.removeAt(audioTrackUris.lastIndex); if (audioTrackVolumes.isNotEmpty()) audioTrackVolumes.removeAt(audioTrackVolumes.lastIndex); if (audioTrackFadeInMs.isNotEmpty()) audioTrackFadeInMs.removeAt(audioTrackFadeInMs.lastIndex); if (audioTrackFadeOutMs.isNotEmpty()) audioTrackFadeOutMs.removeAt(audioTrackFadeOutMs.lastIndex); if (audioTrackLooping.isNotEmpty()) audioTrackLooping.removeAt(audioTrackLooping.lastIndex); saveProject(); status = "Audio track removed" }
+                        ToolAction("Remove all", audioTrackUris.isNotEmpty()) { rememberUndo(); audioTrackUris.clear(); audioTrackVolumes.clear(); audioTrackFadeInMs.clear(); audioTrackFadeOutMs.clear(); audioTrackLooping.clear(); saveProject(); status = "All audio tracks removed" }
                     }
                     "Text" -> Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 5.dp)) {
                         OutlinedTextField(value = overlayText, onValueChange = { if (it != overlayText) rememberUndo(); overlayText = it; saveProject() },
