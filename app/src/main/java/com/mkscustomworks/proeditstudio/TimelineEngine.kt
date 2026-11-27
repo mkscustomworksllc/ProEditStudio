@@ -447,4 +447,34 @@ object TimelineEngine {
             )
         })
     }
+    /** Upserts transform/opacity animation values at a clip-local timeline timestamp. */
+    fun setVideoTransformKeyframe(
+        project: EditorProject,
+        clipId: String,
+        timeMs: Long,
+        transform: Transform2D
+    ): EditorProject {
+        var found = false
+        fun upsert(frames: List<Keyframe<Float>>, value: Float): List<Keyframe<Float>> {
+            val frame = Keyframe(timeMs.coerceAtLeast(0L), value)
+            return (frames.filterNot { it.timeMs == frame.timeMs } + frame).sortedBy { it.timeMs }
+        }
+        val tracks = project.videoTracks.map { track ->
+            track.map { clip ->
+                if (clip.id != clipId) clip else {
+                    found = true
+                    val at = timeMs.coerceIn(0L, clip.timelineLengthMs)
+                    clip.copy(
+                        positionXKeyframes = upsert(clip.positionXKeyframes, transform.x),
+                        positionYKeyframes = upsert(clip.positionYKeyframes, transform.y),
+                        scaleKeyframes = upsert(clip.scaleKeyframes, (transform.scaleX + transform.scaleY) / 2f),
+                        rotationKeyframes = upsert(clip.rotationKeyframes, transform.rotationDegrees),
+                        opacityKeyframes = upsert(clip.opacityKeyframes, transform.opacity)
+                    )
+                }
+            }
+        }
+        return if (found) project.changed(videoTracks = tracks) else project
+    }
+
 }
