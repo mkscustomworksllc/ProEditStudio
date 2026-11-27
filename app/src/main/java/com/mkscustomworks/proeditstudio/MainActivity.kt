@@ -880,7 +880,7 @@ class MainActivity : ComponentActivity() {
             builder.setEffects(androidx.media3.transformer.Effects(emptyList(), videoEffects))
             builder.build()
         }
-        val videoSequence = EditedMediaItemSequence.withAudioAndVideoFrom(edited)
+        val videoSequence = EditedMediaItemSequence.withVideoFrom(edited)
         val sequences = mutableListOf(videoSequence)
         audioTrackUris.forEachIndexed { trackIndex, trackUri ->
             val gain = audioTrackVolumes.getOrNull(trackIndex) ?: 1f
