@@ -2450,6 +2450,28 @@ class MainActivity : ComponentActivity() {
                                 status = "Transform keyframe added at " + timeText(playhead)
                             }
                         }
+                        val keyedTextLayer = editorProject.textLayers.firstOrNull { it.text == overlayText }
+                        val keyedImageLayer = editorProject.overlayLayers.firstOrNull { it.sourceUri == overlayImageUri }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            ToolAction("Text opacity keyframe", keyedTextLayer != null) {
+                                keyedTextLayer?.let { layer ->
+                                    rememberUndo()
+                                    val local = (playhead - layer.timelineStartMs).coerceIn(0L, layer.durationMs)
+                                    editorProject = TimelineEngine.setTextOpacityKeyframe(editorProject, layer.id, local, keyOpacity)
+                                    projectHistory.commit(editorProject); saveProject()
+                                    status = "Text opacity keyframe added"
+                                }
+                            }
+                            ToolAction("Image opacity keyframe", keyedImageLayer != null) {
+                                keyedImageLayer?.let { layer ->
+                                    rememberUndo()
+                                    val local = (playhead - layer.timelineStartMs).coerceIn(0L, layer.durationMs)
+                                    editorProject = TimelineEngine.setOverlayOpacityKeyframe(editorProject, layer.id, local, keyOpacity)
+                                    projectHistory.commit(editorProject); saveProject()
+                                    status = "Image opacity keyframe added"
+                                }
+                            }
+                        }
                         Text("Keyframes interpolate position, scale, rotation and opacity between points. Move the playhead, change values, then add another keyframe.", color = Color(0xFF8993A1), fontSize = 10.sp)
                     }
                     "Export" -> Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
