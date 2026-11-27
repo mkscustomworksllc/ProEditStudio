@@ -43,6 +43,10 @@ class MainActivity : Activity() {
     private lateinit var exportButton: Button
     private lateinit var playButton: Button
     private lateinit var progress: ProgressBar
+    private lateinit var toolPanel: LinearLayout
+    private lateinit var trimStartSeek: SeekBar
+    private lateinit var trimEndSeek: SeekBar
+    private var isChangingTrim = false
     private var player: ExoPlayer? = null
     private var selectedUri: Uri? = null
     private var durationMs = 0L
@@ -102,7 +106,9 @@ class MainActivity : Activity() {
         val subtitle = makeText("Offline-first video editing", 13f, Color.LTGRAY)
         subtitle.setPadding(0, dp(3), 0, dp(16))
         root.addView(subtitle)
-        setContentView(root)
+        val scroll = ScrollView(this).apply { isFillViewport = true }
+        scroll.addView(root)
+        setContentView(scroll)
     }
 
     private fun showHome() {
@@ -209,6 +215,36 @@ class MainActivity : Activity() {
         trimRow.addView(makeButton("Set end here") { setTrimEnd() }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         root.addView(trimRow)
 
+        // Dual range controls make the selected in/out points visible and adjustable.
+        root.addView(makeText("IN POINT", 11f, Color.rgb(125, 190, 255)))
+        trimStartSeek = SeekBar(this).apply { max = 1000; isEnabled = false }
+        root.addView(trimStartSeek)
+        root.addView(makeText("OUT POINT", 11f, Color.rgb(125, 190, 255)))
+        trimEndSeek = SeekBar(this).apply { max = 1000; progress = 1000; isEnabled = false }
+        root.addView(trimEndSeek)
+
+        root.addView(makeText("EDIT TOOLS", 16f).apply {
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            setPadding(0, dp(14), 0, dp(4))
+        })
+        val toolScroller = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
+        val toolRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        listOf("Trim", "Split", "Speed", "Audio", "Text", "Filters", "Canvas").forEach { tool ->
+            toolRow.addView(makeButton(tool) { showTool(tool) },
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    rightMargin = dp(5)
+                })
+        }
+        toolScroller.addView(toolRow)
+        root.addView(toolScroller)
+        toolPanel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            setBackgroundColor(Color.rgb(29, 37, 49))
+        }
+        root.addView(toolPanel, matchWidth())
+        showTool("Trim")
+
         root.addView(makeText("EXPORT", 16f).apply {
             setTypeface(null, android.graphics.Typeface.BOLD)
             setPadding(0, dp(18), 0, dp(4))
@@ -232,8 +268,10 @@ class MainActivity : Activity() {
                 if (playbackState == Player.STATE_READY) {
                     durationMs = exo.duration.coerceAtLeast(0L)
                     trimEndMs = durationMs
-                    refreshTrimLabel()
-                    statusLabel.text = "Video ready. Set your trim points, then export."
+                    trimStartSeek.isEnabled = true
+                    trimEndSeek.isEnabled = true
+                    syncTrimControls()
+                    statusLabel.text = "Video ready. Choose a tool below, then export."
                 } else if (playbackState == Player.STATE_ENDED) {
                     playButton.text = "Play"
                 }
@@ -244,6 +282,67 @@ class MainActivity : Activity() {
         })
     }
 
+    private fun syncTrimControls() {
+        if (durationMs <= 0L) return
+        isChangingTrim = true
+        trimStartSeek.progress = ((trimStartMs.toDouble() / durationMs) * 1000).toInt().coerceIn(0, 1000)
+        trimEndSeek.progress = ((trimEndMs.toDouble() / durationMs) * 1000).toInt().coerceIn(0, 1000)
+        refreshTrimLabel()
+        isChangingTrim = false
+        trimStartSeek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+            override fun onProgressChanged(seekBar: SeekBar?, value: Int, fromUser: Boolean) {
+                if (!fromUser || isChangingTrim) return
+                val next = (durationMs * value / 1000.0).toLong()
+                if (next < trimEndMs - 500) { trimStartMs = next; player?.seekTo(next); syncTrimControls() }
+                else Toast.makeText(this@MainActivity, "In point must be before out point.", Toast.LENGTH_SHORT).show()
+            }
+        })
+        trimEndSeek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+            override fun onProgressChanged(seekBar: SeekBar?, value: Int, fromUser: Boolean) {
+                if (!fromUser || isChangingTrim) return
+                val next = (durationMs * value / 1000.0).toLong()
+                if (next > trimStartMs + 500) { trimEndMs = next; player?.seekTo(next); syncTrimControls() }
+                else Toast.makeText(this@MainActivity, "Out point must be after in point.", Toast.LENGTH_SHORT).show()
+            }
+        })
+    }
+
+    private fun showTool(tool: String) {
+        if (!::toolPanel.isInitialized) return
+        toolPanel.removeAllViews()
+        toolPanel.addView(makeText(tool, 16f).apply { setTypeface(null, android.graphics.Typeface.BOLD) })
+        when (tool) {
+            "Trim" -> {
+                toolPanel.addView(makeText("Move the IN and OUT sliders to choose the exact section to export.", 12f, Color.LTGRAY))
+                val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                row.addView(makeButton("Set IN at playhead") { setTrimStart() }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                row.addView(makeButton("Set OUT at playhead") { setTrimEnd() }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                toolPanel.addView(row)
+                toolPanel.addView(makeButton("Reset full clip") { trimStartMs = 0L; trimEndMs = durationMs; syncTrimControls() })
+            }
+            "Split" -> {
+                toolPanel.addView(makeText("Set the playhead as the end of the selected segment. Multi-clip splitting and rearranging are not implemented yet.", 12f, Color.LTGRAY))
+                toolPanel.addView(makeButton("Split point → set OUT") { setTrimEnd() })
+            }
+            "Speed" -> {
+                toolPanel.addView(makeText("Preview speed (speed-adjusted export is not enabled yet)", 12f, Color.LTGRAY))
+                val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                listOf(0.5f, 0.75f, 1f, 1.5f, 2f).forEach { speed ->
+                    row.addView(makeButton("${speed}×") { player?.setPlaybackParameters(androidx.media3.common.PlaybackParameters(speed)) }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                }
+                toolPanel.addView(row)
+            }
+            "Audio" -> toolPanel.addView(makeText("Original clip audio is preserved. Music tracks and voiceover recording are planned.", 12f, Color.LTGRAY))
+            "Text" -> toolPanel.addView(makeText("Text overlays and captions are planned for a later editing-engine update.", 12f, Color.LTGRAY))
+            "Filters" -> toolPanel.addView(makeText("Color filters and image adjustments are planned; this version exports the original look.", 12f, Color.LTGRAY))
+            "Canvas" -> toolPanel.addView(makeText("Aspect-ratio presets (9:16, 1:1 and 16:9) and reframing export are planned.", 12f, Color.LTGRAY))
+        }
+    }
+
     private fun setTrimStart() {
         val position = player?.currentPosition ?: 0L
         if (durationMs <= 0) return
@@ -252,7 +351,7 @@ class MainActivity : Activity() {
             return
         }
         trimStartMs = position
-        refreshTrimLabel()
+        syncTrimControls()
     }
 
     private fun setTrimEnd() {
@@ -263,7 +362,7 @@ class MainActivity : Activity() {
             return
         }
         trimEndMs = position
-        refreshTrimLabel()
+        syncTrimControls()
     }
 
     private fun refreshTrimLabel() {
@@ -318,7 +417,7 @@ class MainActivity : Activity() {
                 }
                 override fun onError(composition: Composition, exportResult: ExportResult, exportException: ExportException) {
                     runOnUiThread {
-                        statusLabel.text = "Export failed: ${exportException.message ?: "unsupported video"}"
+                        statusLabel.text = "Export failed [${exportException.errorCodeName}]: ${exportException.message ?: exportException.cause?.message ?: "No additional detail"}"
                         exportButton.isEnabled = true
                         progress.visibility = View.GONE
                         outputFile.delete()
