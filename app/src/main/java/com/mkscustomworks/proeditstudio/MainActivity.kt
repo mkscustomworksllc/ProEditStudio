@@ -140,6 +140,8 @@ class MainActivity : ComponentActivity() {
     private val redoStates = ArrayDeque<EditorSnapshot>()
     private var selectedClip by mutableIntStateOf(0)
     private var status by mutableStateOf("Import videos to start a project")
+    private var editorProject by mutableStateOf(EditorProject())
+    private var projectHistory = ProjectHistory(editorProject)
     private var projectId by mutableStateOf(java.util.UUID.randomUUID().toString())
     private var projectName by mutableStateOf("Untitled project")
     private var projectNameDraft by mutableStateOf("Untitled project")
@@ -597,7 +599,66 @@ class MainActivity : ComponentActivity() {
         status = "Redo"
     }
 
+    /** Reconcile legacy screen controls into the immutable project graph before persistence/render work. */
+    private fun buildProjectModel(): EditorProject {
+        var cursor = 0L
+        val primaryVideo = clipState.map { clip ->
+            val model = VideoClip(
+                id = clip.id.toString(), sourceUri = clip.uri, sourceDurationMs = clip.durationMs,
+                sourceInMs = clip.inMs, sourceOutMs = clip.outMs, timelineStartMs = cursor,
+                volume = clip.volume, muted = clip.muted,
+                transform = Transform2D(scaleX = clip.scale, scaleY = clip.scale, rotationDegrees = clip.rotationDegrees),
+                color = ColorAdjustments(brightness = clip.brightness, contrast = (1f + clip.contrast).coerceAtLeast(0.01f)),
+                speedPoints = listOf(SpeedPoint(0L, clip.speed.coerceIn(0.1f, 8f)))
+            )
+            cursor += model.timelineLengthMs
+            model
+        }
+        val videoTracks = listOf(primaryVideo) + editorProject.videoTracks.drop(1)
+        val primaryAudio = audioTrackUris.mapIndexed { index, uri ->
+            val duration = try { durationOf(Uri.parse(uri)) } catch (_: Exception) { 1L }
+            AudioClip(sourceUri = uri, sourceDurationMs = duration,
+                volume = audioTrackVolumes.getOrNull(index) ?: 1f,
+                fadeInMs = audioTrackFadeInMs.getOrNull(index) ?: 0L,
+                fadeOutMs = audioTrackFadeOutMs.getOrNull(index) ?: 0L)
+        }
+        val audioTracks = if (primaryAudio.isEmpty()) editorProject.audioTracks.drop(1)
+            else listOf(primaryAudio) + editorProject.audioTracks.drop(1)
+        val textLayers = if (overlayText.isBlank()) editorProject.textLayers
+            else listOf(TextLayer(text = overlayText, timelineStartMs = 0L,
+                durationMs = maxOf(cursor, 1L), fontSizeSp = overlayTextSizeSp,
+                colorArgb = overlayTextColor)) + editorProject.textLayers.drop(1)
+        val overlayLayers = overlayImageUri?.let { uri ->
+            listOf(OverlayLayer(sourceUri = uri, timelineStartMs = 0L, durationMs = maxOf(cursor, 1L),
+                transform = Transform2D(scaleX = overlayScale, scaleY = overlayScale, opacity = overlayAlpha))) +
+                editorProject.overlayLayers.drop(1)
+        } ?: editorProject.overlayLayers
+        val ratio = when (canvasRatio) {
+            "16:9" -> ProjectAspectRatio.LANDSCAPE_16_9
+            "9:16" -> ProjectAspectRatio.PORTRAIT_9_16
+            "1:1" -> ProjectAspectRatio.SQUARE_1_1
+            "4:5" -> ProjectAspectRatio.PORTRAIT_4_5
+            "4:3" -> ProjectAspectRatio.CLASSIC_4_3
+            else -> ProjectAspectRatio.ORIGINAL
+        }
+        return editorProject.copy(
+            id = projectId, name = projectName, videoTracks = videoTracks,
+            audioTracks = audioTracks, textLayers = textLayers, overlayLayers = overlayLayers,
+            aspectRatio = ratio, playheadMs = editorProject.playheadMs.coerceAtMost(maxOf(cursor, 0L)),
+            exportSettings = ExportSettings(
+                resolution = if (exportHeight <= 720) ExportResolution.HD_720 else ExportResolution.FULL_HD_1080,
+                frameRate = exportFps, codec = ExportCodec.H264
+            )
+        ).touch()
+    }
+
+    private fun commitProjectModel() {
+        editorProject = buildProjectModel()
+        projectHistory.commit(editorProject)
+    }
+
     private fun saveProject() {
+        commitProjectModel()
         val json = JSONArray()
         clipState.forEach { clip ->
             json.put(JSONObject().put("uri", clip.uri).put("duration", clip.durationMs)
@@ -607,6 +668,7 @@ class MainActivity : ComponentActivity() {
         val snapshot = JSONObject()
             .put("id", projectId)
             .put("name", projectName)
+            .put("editor_model", EditorProjectCodec.encode(editorProject))
             .put("clips", json.toString())
             .put("audio_uris", JSONArray(audioTrackUris).toString())
             .put("audio_volumes", JSONArray(audioTrackVolumes).toString())
@@ -735,6 +797,12 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun restoreProjectSnapshot(snapshot: JSONObject) {
+        snapshot.optString("editor_model").takeIf { it.isNotBlank() }?.let { raw ->
+            try {
+                editorProject = EditorProjectCodec.decode(raw)
+                projectHistory = ProjectHistory(editorProject)
+            } catch (_: Exception) { status = "Project model migration required" }
+        }
         projectId = snapshot.optString("id", java.util.UUID.randomUUID().toString())
         projectName = snapshot.optString("name", "Untitled project")
         clipState.clear()
@@ -785,6 +853,7 @@ class MainActivity : ComponentActivity() {
         selectedClip = 0
         undoStates.clear()
         redoStates.clear()
+        projectHistory = ProjectHistory(editorProject)
         saveProject()
         rebuildPlaylist(0, 0L)
         status = "Project opened · $projectName"
