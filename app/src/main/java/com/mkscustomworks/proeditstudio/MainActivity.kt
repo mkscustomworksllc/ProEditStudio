@@ -564,6 +564,23 @@ class MainActivity : ComponentActivity() {
         status = "New project created"
     }
 
+    private fun deleteProjectById(id: String) {
+        if (id == projectId) {
+            status = "Open another project before deleting the active project"
+            return
+        }
+        val preferences = getSharedPreferences("proeditstudio_project", MODE_PRIVATE)
+        val projects = JSONArray(preferences.getString("projects", "[]") ?: "[]")
+        val remaining = JSONArray()
+        for (i in 0 until projects.length()) {
+            val snapshot = projects.optJSONObject(i) ?: continue
+            if (snapshot.optString("id") != id) remaining.put(snapshot)
+        }
+        preferences.edit().putString("projects", remaining.toString()).apply()
+        refreshProjectList()
+        status = "Project deleted"
+    }
+
     private fun openProjectById(id: String) {
         val preferences = getSharedPreferences("proeditstudio_project", MODE_PRIVATE)
         val projects = JSONArray(preferences.getString("projects", "[]") ?: "[]")
@@ -1128,14 +1145,19 @@ class MainActivity : ComponentActivity() {
                         }) { Text("Save name") }
                         Text("Saved projects", color = Color(0xFF8993A1), fontSize = 11.sp)
                         savedProjects.forEach { (id, name) ->
-                            Text(
-                                text = if (id == projectId) "✓  $name" else name,
-                                color = Color.White,
-                                modifier = Modifier.fillMaxWidth().clickable {
-                                    if (id != projectId) openProjectById(id)
-                                    showProjectManager = false
-                                }.padding(vertical = 9.dp)
-                            )
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = if (id == projectId) "✓  $name" else name,
+                                    color = Color.White,
+                                    modifier = Modifier.weight(1f).clickable {
+                                        if (id != projectId) openProjectById(id)
+                                        showProjectManager = false
+                                    }.padding(vertical = 9.dp)
+                                )
+                                TextButton(onClick = { deleteProjectById(id) }, enabled = id != projectId) {
+                                    Text("Delete")
+                                }
+                            }
                         }
                     }
                 },
