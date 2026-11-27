@@ -98,6 +98,7 @@ class MainActivity : ComponentActivity() {
     private var exporting by mutableStateOf(false)
     private var exportProgress by mutableStateOf(0f)
     private var overlayText by mutableStateOf("")
+    private var audioTrackUri by mutableStateOf<String?>(null)
     private var player: ExoPlayer? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -270,11 +271,16 @@ class MainActivity : ComponentActivity() {
             json.put(JSONObject().put("uri", clip.uri).put("duration", clip.durationMs)
                 .put("in", clip.inMs).put("out", clip.outMs).put("id", clip.id))
         }
-        getSharedPreferences("proeditstudio_project", MODE_PRIVATE).edit().putString("clips", json.toString()).apply()
+        getSharedPreferences("proeditstudio_project", MODE_PRIVATE).edit()
+            .putString("clips", json.toString())
+            .putString("audio_uri", audioTrackUri)
+            .apply()
     }
 
     private fun restoreProject() {
-        val raw = getSharedPreferences("proeditstudio_project", MODE_PRIVATE).getString("clips", null) ?: return
+        val preferences = getSharedPreferences("proeditstudio_project", MODE_PRIVATE)
+        audioTrackUri = preferences.getString("audio_uri", null)
+        val raw = preferences.getString("clips", null) ?: return
         try {
             val json = JSONArray(raw)
             for (i in 0 until json.length()) {
@@ -306,7 +312,14 @@ class MainActivity : ComponentActivity() {
         }
         @Suppress("DEPRECATION")
         val sequence = EditedMediaItemSequence(edited)
-        val composition = Composition.Builder(sequence).build()
+        val sequences = mutableListOf(sequence)
+        audioTrackUri?.let { trackUri ->
+            val audioItem = EditedMediaItem.Builder(MediaItem.fromUri(Uri.parse(trackUri)))
+                .setRemoveVideo(true)
+                .build()
+            sequences.add(EditedMediaItemSequence.withAudioFrom(listOf(audioItem)))
+        }
+        val composition = Composition.Builder(sequences).build()
         exporting = true
         status = "Preparing export…"
         exportProgress = 0f
@@ -365,6 +378,14 @@ class MainActivity : ComponentActivity() {
         val context = LocalContext.current
         val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
             if (uris.isNotEmpty()) addVideos(uris)
+        }
+        val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri != null) {
+                try { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) { }
+                audioTrackUri = uri.toString()
+                saveProject()
+                status = "Local music track added · included in export"
+            }
         }
         val exo = remember {
             ExoPlayer.Builder(context).build().also { player = it }
@@ -510,6 +531,21 @@ class MainActivity : ComponentActivity() {
                 Text("Add videos to begin editing.", color = Color(0xFF9AA7B6), fontSize = 12.sp)
             }
 
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                Button(onClick = { audioPicker.launch(arrayOf("audio/*")) }, colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF202A36))) {
+                    Text(if (audioTrackUri == null) "+ Local music" else "Replace music", color = Color.White)
+                }
+                if (audioTrackUri != null) {
+                    Text("Music track added", color = Color(0xFF20C5A0), fontSize = 11.sp, modifier = Modifier.weight(1f))
+                    SmallAction("×", "Remove", true) {
+                        audioTrackUri = null
+                        saveProject()
+                        status = "Music track removed"
+                    }
+                } else {
+                    Text("Optional audio file · mixed into export", color = Color(0xFF9AA7B6), fontSize = 10.sp)
+                }
+            }
             OutlinedTextField(
                 value = overlayText,
                 onValueChange = { overlayText = it },
