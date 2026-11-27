@@ -1689,6 +1689,9 @@ class MainActivity : ComponentActivity() {
             TimelineRenderPlanner.at(editorProject, playhead)
         }
         val selectedModelClip = editorProject.videoTracks.firstOrNull()?.getOrNull(selectedClip)
+        val selectedFrameTransform = selectedModelClip?.let { model ->
+            timelineFrame.video.firstOrNull { it.clip.id == model.id }?.transform
+        } ?: selectedModelClip?.transform ?: Transform2D()
         val mainVideoOpacity = selectedModelClip?.let { model ->
             timelineFrame.video.firstOrNull { it.clip.id == model.id }?.opacity
         } ?: 1f
@@ -1748,7 +1751,14 @@ class MainActivity : ComponentActivity() {
                             setShutterBackgroundColor(android.graphics.Color.BLACK)
                         }
                     }, update = { it.player = exo },
-                        modifier = Modifier.fillMaxSize().graphicsLayer { alpha = mainVideoOpacity })
+                        modifier = Modifier.fillMaxSize().graphicsLayer {
+                            alpha = mainVideoOpacity
+                            scaleX = selectedFrameTransform.scaleX
+                            scaleY = selectedFrameTransform.scaleY
+                            rotationZ = selectedFrameTransform.rotationDegrees
+                            translationX = selectedFrameTransform.x * size.width / 2f
+                            translationY = -selectedFrameTransform.y * size.height / 2f
+                        })
                     timelineFrame.video.filter { it.clip.id != selectedModelClip?.id }
                         .sortedBy { it.trackIndex }.forEach { layerFrame ->
                             val legacyId = layerFrame.clip.id.toLongOrNull() ?: layerFrame.clip.id.hashCode().toLong()
@@ -2014,7 +2024,7 @@ class MainActivity : ComponentActivity() {
             Column(Modifier.fillMaxWidth().background(Color(0xFF0D0F14)).padding(top = 8.dp)) {
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    listOf("Edit", "Audio", "Text", "Overlay", "Speed", "Adjust", "Canvas", "Export").forEach { tool ->
+                    listOf("Edit", "Audio", "Text", "Overlay", "Speed", "Adjust", "Keyframes", "Canvas", "Export").forEach { tool ->
                         val active = activeTool == tool
                         Text(tool, color = if (active) Color(0xFF21D4A2) else Color(0xFFB5BBC5),
                             fontSize = 12.sp, fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
@@ -2191,6 +2201,40 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                         Text("Rotation, zoom, crop, brightness, contrast and basic filters are applied in preview and export.", color = Color(0xFF8993A1), fontSize = 10.sp)
+                    }
+                    "Keyframes" -> Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
+                        var keyX by remember(selectedModelClip?.id, playhead) { mutableStateOf(selectedFrameTransform.x) }
+                        var keyY by remember(selectedModelClip?.id, playhead) { mutableStateOf(selectedFrameTransform.y) }
+                        var keyScale by remember(selectedModelClip?.id, playhead) { mutableStateOf((selectedFrameTransform.scaleX + selectedFrameTransform.scaleY) / 2f) }
+                        var keyRotation by remember(selectedModelClip?.id, playhead) { mutableStateOf(selectedFrameTransform.rotationDegrees) }
+                        var keyOpacity by remember(selectedModelClip?.id, playhead) { mutableStateOf(selectedFrameTransform.opacity) }
+                        Text("Transform keyframes · " + timeText(playhead), color = Color.White, fontSize = 12.sp)
+                        Text("Position X · " + String.format(Locale.US, "%.2f", keyX), color = Color(0xFFB8C1CC), fontSize = 10.sp)
+                        Slider(value = keyX, onValueChange = { keyX = it }, valueRange = -1f..1f, enabled = selectedModelClip != null)
+                        Text("Position Y · " + String.format(Locale.US, "%.2f", keyY), color = Color(0xFFB8C1CC), fontSize = 10.sp)
+                        Slider(value = keyY, onValueChange = { keyY = it }, valueRange = -1f..1f, enabled = selectedModelClip != null)
+                        Text("Scale · " + String.format(Locale.US, "%.2f", keyScale) + "x", color = Color(0xFFB8C1CC), fontSize = 10.sp)
+                        Slider(value = keyScale, onValueChange = { keyScale = it }, valueRange = 0.1f..4f, enabled = selectedModelClip != null)
+                        Text("Rotation · " + keyRotation.toInt() + "°", color = Color(0xFFB8C1CC), fontSize = 10.sp)
+                        Slider(value = keyRotation, onValueChange = { keyRotation = it }, valueRange = -180f..180f, enabled = selectedModelClip != null)
+                        Text("Opacity · " + (keyOpacity * 100).toInt() + "%", color = Color(0xFFB8C1CC), fontSize = 10.sp)
+                        Slider(value = keyOpacity, onValueChange = { keyOpacity = it }, valueRange = 0f..1f, enabled = selectedModelClip != null)
+                        ToolAction("＋ Add keyframe at playhead", selectedModelClip != null) {
+                            selectedModelClip?.let { clip ->
+                                rememberUndo()
+                                val local = (playhead - clip.timelineStartMs).coerceIn(0L, clip.timelineLengthMs)
+                                editorProject = TimelineEngine.setVideoTransformKeyframe(
+                                    editorProject, clip.id, local,
+                                    Transform2D(x = keyX, y = keyY, scaleX = keyScale, scaleY = keyScale,
+                                        rotationDegrees = keyRotation, opacity = keyOpacity,
+                                        fitMode = selectedFrameTransform.fitMode)
+                                )
+                                projectHistory.commit(editorProject)
+                                saveProject()
+                                status = "Transform keyframe added at " + timeText(playhead)
+                            }
+                        }
+                        Text("Keyframes interpolate position, scale, rotation and opacity between points. Move the playhead, change values, then add another keyframe.", color = Color(0xFF8993A1), fontSize = 10.sp)
                     }
                     "Export" -> Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
                         Text("Export resolution · ${exportHeight}p", color = Color.White, fontSize = 12.sp)
