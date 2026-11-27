@@ -39,6 +39,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Divider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
@@ -95,6 +96,7 @@ class MainActivity : ComponentActivity() {
     private var status by mutableStateOf("Import videos to start a project")
     private var exporting by mutableStateOf(false)
     private var exportProgress by mutableStateOf(0f)
+    private var overlayText by mutableStateOf("")
     private var player: ExoPlayer? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -292,7 +294,14 @@ class MainActivity : ComponentActivity() {
         val edited = clipState.map { clip ->
             val clipping = MediaItem.ClippingConfiguration.Builder().setStartPositionMs(clip.inMs).setEndPositionMs(clip.outMs).build()
             val item = MediaItem.Builder().setUri(Uri.parse(clip.uri)).setClippingConfiguration(clipping).build()
-            EditedMediaItem.Builder(item).build()
+            val builder = EditedMediaItem.Builder(item)
+            if (overlayText.isNotBlank()) {
+                val styled = android.text.SpannableString(overlayText)
+                styled.setSpan(android.text.style.ForegroundColorSpan(android.graphics.Color.WHITE), 0, styled.length, android.text.SpannableString.SPAN_EXCLUSIVE_EXCLUSIVE)
+                val overlay = androidx.media3.effect.TextOverlay.createStaticTextOverlay(styled)
+                builder.setEffects(androidx.media3.transformer.Effects(emptyList(), listOf(androidx.media3.effect.OverlayEffect(listOf(overlay)))))
+            }
+            builder.build()
         }
         @Suppress("DEPRECATION")
         val sequence = EditedMediaItemSequence(edited)
@@ -471,6 +480,8 @@ class MainActivity : ComponentActivity() {
             }
 
             if (selected != null) {
+                var draftIn by remember(selected.id) { mutableLongStateOf(selected.inMs) }
+                var draftOut by remember(selected.id) { mutableLongStateOf(selected.outMs) }
                 Column(
                     modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xFF151B23)).padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -481,28 +492,31 @@ class MainActivity : ComponentActivity() {
                     }
                     Text("Start · ${timeText(selected.inMs)}", color = Color(0xFFB8C3D0), fontSize = 11.sp)
                     Slider(
-                        value = selected.inMs.toFloat().coerceIn(0f, selected.durationMs.toFloat()),
-                        onValueChange = { value ->
-                            val current = clipState.getOrNull(selectedClip) ?: return@Slider
-                            clipState[selectedClip] = current.copy(inMs = value.toLong().coerceIn(0L, current.outMs - 100L))
-                        },
-                        onValueChangeFinished = { trimSelected(newIn = clipState[selectedClip].inMs) },
+                        value = draftIn.toFloat().coerceIn(0f, selected.durationMs.toFloat()),
+                        onValueChange = { value -> draftIn = value.toLong().coerceIn(0L, draftOut - 100L) },
+                        onValueChangeFinished = { trimSelected(newIn = draftIn) },
                         valueRange = 0f..selected.durationMs.toFloat()
                     )
                     Text("End · ${timeText(selected.outMs)}", color = Color(0xFFB8C3D0), fontSize = 11.sp)
                     Slider(
-                        value = selected.outMs.toFloat().coerceIn(0f, selected.durationMs.toFloat()),
-                        onValueChange = { value ->
-                            val current = clipState.getOrNull(selectedClip) ?: return@Slider
-                            clipState[selectedClip] = current.copy(outMs = value.toLong().coerceIn(current.inMs + 100L, current.durationMs))
-                        },
-                        onValueChangeFinished = { trimSelected(newOut = clipState[selectedClip].outMs) },
+                        value = draftOut.toFloat().coerceIn(0f, selected.durationMs.toFloat()),
+                        onValueChange = { value -> draftOut = value.toLong().coerceIn(draftIn + 100L, selected.durationMs) },
+                        onValueChangeFinished = { trimSelected(newOut = draftOut) },
                         valueRange = 0f..selected.durationMs.toFloat()
                     )
                 }
             } else {
                 Text("Add videos to begin editing.", color = Color(0xFF9AA7B6), fontSize = 12.sp)
             }
+
+            OutlinedTextField(
+                value = overlayText,
+                onValueChange = { overlayText = it },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Optional title overlay (included in export)") },
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp)
+            )
 
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
                 ToolAction("Split", selected != null) { splitAtPlayhead() }
