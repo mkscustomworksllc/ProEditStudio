@@ -1408,17 +1408,8 @@ class MainActivity : ComponentActivity() {
                         val clip = input.videoClip
                         val frame = TimelineRenderPlanner.at(project, timeMs)
                         opacity = frame.video.firstOrNull { it.clip.id == clip.id }?.opacity ?: 0f
-                        val local = (timeMs - clip.timelineStartMs).coerceAtLeast(0L)
-                        transform = clip.transform.copy(
-                            x = TimelineRenderPlanner.evaluate(clip.positionXKeyframes, local, clip.transform.x),
-                            y = TimelineRenderPlanner.evaluate(clip.positionYKeyframes, local, clip.transform.y),
-                            scaleX = TimelineRenderPlanner.evaluate(clip.scaleKeyframes, local, clip.transform.scaleX),
-                            scaleY = TimelineRenderPlanner.evaluate(clip.scaleKeyframes, local, clip.transform.scaleY),
-                            rotationDegrees = TimelineRenderPlanner.evaluate(clip.rotationKeyframes, local, clip.transform.rotationDegrees)
-                        )
-                        if (input.trackIndex > 0 && clip.transform == Transform2D()) {
-                            transform = transform.copy(x = 0.62f, y = -0.62f, scaleX = 0.34f, scaleY = 0.34f)
-                        }
+                        transform = frame.video.firstOrNull { it.clip.id == clip.id }?.transform
+                            ?: clip.transform
                     }
                     input.overlayLayer != null -> {
                         val layer = input.overlayLayer
@@ -2072,8 +2063,16 @@ class MainActivity : ComponentActivity() {
                             ToolAction("Extract audio", selected != null && selected?.isImage == false) { addSelectedClipAudioTrack() }
                             ToolAction("＋ PIP copy", selected != null && selected?.isImage == false) { duplicateSelectedAsPip() }
                             ToolAction("Clear PIP", editorProject.videoTracks.drop(1).any { it.isNotEmpty() }) { clearPipTracks() }
-                            ToolAction("Dissolve", selected != null && selectedClip < clipState.lastIndex) {
-                                setSelectedTransition(TransitionKind.DISSOLVE, 500L)
+                            listOf(
+                                "Fade" to TransitionKind.FADE,
+                                "Dissolve" to TransitionKind.DISSOLVE,
+                                "Slide" to TransitionKind.SLIDE,
+                                "Zoom" to TransitionKind.ZOOM,
+                                "Wipe*" to TransitionKind.WIPE
+                            ).forEach { (label, kind) ->
+                                ToolAction(label, selected != null && selectedClip < clipState.lastIndex) {
+                                    setSelectedTransition(kind, 500L)
+                                }
                             }
                             ToolAction("No transition", selected != null) { setSelectedTransition(TransitionKind.NONE, 0L) }
                         }
