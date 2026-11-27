@@ -1199,6 +1199,7 @@ class MainActivity : ComponentActivity() {
         LaunchedEffect(selected?.id, selected?.speed) { exo.setPlaybackSpeed(selected?.speed ?: 1f) }
         val total = clipState.sumOf { it.lengthMs }.coerceAtLeast(1L)
         var activeTool by remember { mutableStateOf("Edit") }
+        var timelineZoom by remember { mutableStateOf(1f) }
         var draftIn by remember(selected?.id, selected?.inMs) { mutableLongStateOf(selected?.inMs ?: 0L) }
         var draftOut by remember(selected?.id, selected?.outMs) { mutableLongStateOf(selected?.outMs ?: 1L) }
         var draftBrightness by remember(selected?.id, selected?.brightness) { mutableStateOf(selected?.brightness ?: 0f) }
@@ -1309,7 +1310,7 @@ class MainActivity : ComponentActivity() {
                                 } catch (_: Exception) { null } finally { try { retriever.release() } catch (_: Exception) { } }
                             }
                         }
-                        Box(Modifier.width(112.dp).fillMaxSize().clip(RoundedCornerShape(5.dp))
+                        Box(Modifier.width(112.dp * timelineZoom).fillMaxSize().clip(RoundedCornerShape(5.dp))
                             .border(if (index == selectedClip) 2.dp else 1.dp,
                                 if (index == selectedClip) Color(0xFF21D4A2) else Color(0xFF414650), RoundedCornerShape(5.dp))
                             .background(Color(0xFF252A33))
@@ -1345,6 +1346,59 @@ class MainActivity : ComponentActivity() {
                         Box(Modifier.width(66.dp).fillMaxSize().clip(RoundedCornerShape(5.dp))
                             .background(Color(0xFF252A33)).clickable { picker.launch(arrayOf("video/*")) },
                             contentAlignment = Alignment.Center) { Text("+", color = Color(0xFF21D4A2), fontSize = 26.sp) }
+                    }
+                }
+                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("Timeline zoom", color = Color(0xFF8993A1), fontSize = 9.sp)
+                    Slider(value = timelineZoom, onValueChange = { timelineZoom = it },
+                        valueRange = 0.5f..2.5f, modifier = Modifier.width(150.dp).height(22.dp))
+                    Text("${timelineZoom}x", color = Color(0xFF8993A1), fontSize = 9.sp)
+                }
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                    val tickCount = (total / 5000L).toInt().coerceIn(1, 60)
+                    (0..tickCount).forEach { tick ->
+                        Column(Modifier.width(112.dp * timelineZoom), horizontalAlignment = Alignment.Start) {
+                            Box(Modifier.width(1.dp).height(7.dp).background(Color(0xFF59616D)))
+                            Text(timeText((tick * 5000L).coerceAtMost(total)), color = Color(0xFF8993A1), fontSize = 8.sp)
+                        }
+                    }
+                }
+                audioTrackUris.forEachIndexed { index, uri ->
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp).height(30.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("♫ ${index + 1}", color = Color(0xFF5CCB9F), fontSize = 9.sp,
+                            modifier = Modifier.width(34.dp))
+                        Box(Modifier.weight(1f).height(26.dp).clip(RoundedCornerShape(4.dp))
+                            .background(Color(0xFF173B35)).border(1.dp, Color(0xFF287B68), RoundedCornerShape(4.dp))
+                            .clickable { activeTool = "Audio" }.padding(horizontal = 7.dp),
+                            contentAlignment = Alignment.CenterStart) {
+                            Text(Uri.parse(uri).lastPathSegment?.take(28) ?: "Audio ${index + 1}",
+                                color = Color(0xFF9AE4CE), fontSize = 9.sp, maxLines = 1)
+                        }
+                    }
+                }
+                if (overlayText.isNotBlank()) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp).height(26.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Text("T", color = Color(0xFFE4C77A), fontSize = 10.sp, modifier = Modifier.width(34.dp))
+                        Box(Modifier.weight(1f).fillMaxSize().clip(RoundedCornerShape(4.dp))
+                            .background(Color(0xFF44391D)).clickable { activeTool = "Text" }.padding(horizontal = 7.dp),
+                            contentAlignment = Alignment.CenterStart) {
+                            Text(overlayText.take(42), color = Color(0xFFF0D99A), fontSize = 9.sp, maxLines = 1)
+                        }
+                    }
+                }
+                if (overlayImageUri != null) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp).height(26.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Text("▧", color = Color(0xFFB7A2EA), fontSize = 10.sp, modifier = Modifier.width(34.dp))
+                        Box(Modifier.weight(1f).fillMaxSize().clip(RoundedCornerShape(4.dp))
+                            .background(Color(0xFF302747)).clickable { activeTool = "Overlay" }.padding(horizontal = 7.dp),
+                            contentAlignment = Alignment.CenterStart) {
+                            Text("Image overlay · full project", color = Color(0xFFD5C8F3), fontSize = 9.sp)
+                        }
                     }
                 }
                 audioTrackUris.forEachIndexed { index, _ ->
