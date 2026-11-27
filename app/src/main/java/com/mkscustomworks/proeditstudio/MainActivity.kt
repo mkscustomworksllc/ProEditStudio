@@ -79,6 +79,7 @@ import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.EditedMediaItemSequence
 import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
+import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
 import java.io.File
 import java.util.Locale
@@ -111,6 +112,8 @@ class MainActivity : ComponentActivity() {
     private var canvasRatio by mutableStateOf("Original")
     private var audioTrackUri by mutableStateOf<String?>(null)
     private var player: ExoPlayer? = null
+    private var activeTransformer: Transformer? = null
+    private var activeExportFile: File? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -338,6 +341,19 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun cancelExport() {
+        val transformer = activeTransformer ?: return
+        try {
+            transformer.cancel()
+        } catch (_: Exception) { }
+        activeExportFile?.delete()
+        activeTransformer = null
+        activeExportFile = null
+        exporting = false
+        exportProgress = 0f
+        status = "Export cancelled"
+    }
+
     private fun exportProject() {
         if (clipState.isEmpty() || exporting) return
         val outputDirectory = getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: cacheDir
@@ -431,6 +447,9 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                         exporting = false
+                        activeTransformer = null
+                        activeExportFile = null
+                        exportProgress = 1f
                         status = if (uri != null) "Export complete · saved to Movies/ProEditStudio" else "Export complete · saved in app storage"
                         if (uri != null) {
                             val share = Intent(Intent.ACTION_SEND).apply {
@@ -449,16 +468,22 @@ class MainActivity : ComponentActivity() {
             override fun onError(composition: Composition, exportResult: ExportResult, exportException: ExportException) {
                 runOnUiThread {
                     exporting = false
+                    activeTransformer = null
+                    activeExportFile = null
                     status = "Export failed: ${exportException.errorCodeName} · ${exportException.message ?: "unknown error"}"
                     output.delete()
                 }
             }
         }).build()
+        activeTransformer = transformer
+        activeExportFile = output
         try {
             transformer.start(composition, output.absolutePath)
             status = "Exporting ${clipState.size} clips…"
         } catch (e: Exception) {
             exporting = false
+            activeTransformer = null
+            activeExportFile = null
             status = "Could not start export: ${e.message}"
         }
     }
@@ -482,6 +507,20 @@ class MainActivity : ComponentActivity() {
         LaunchedEffect(clipState.size) { if (clipState.isNotEmpty() && exo.mediaItemCount == 0) rebuildPlaylist() }
         var isPlaying by remember { mutableStateOf(false) }
         var playhead by remember { mutableLongStateOf(0L) }
+        LaunchedEffect(exporting) {
+            while (exporting) {
+                val currentTransformer = activeTransformer
+                if (currentTransformer != null) {
+                    try {
+                        val holder = ProgressHolder()
+                        if (currentTransformer.getProgress(holder) == Transformer.PROGRESS_STATE_AVAILABLE) {
+                            exportProgress = (holder.progress / 100f).coerceIn(0f, 1f)
+                        }
+                    } catch (_: Exception) { }
+                }
+                delay(500L)
+            }
+        }
         LaunchedEffect(exo) {
             while (true) {
                 isPlaying = exo.isPlaying
@@ -520,11 +559,14 @@ class MainActivity : ComponentActivity() {
                     Text("↷", color = if (redoStates.isNotEmpty()) Color.White else Color.DarkGray, fontSize = 22.sp,
                         modifier = Modifier.clickable(enabled = redoStates.isNotEmpty()) { redo() })
                     Button(
-                        onClick = { exportProject() },
-                        enabled = clipState.isNotEmpty() && !exporting,
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF21D4A2), contentColor = Color.Black),
+                        onClick = { if (exporting) cancelExport() else exportProject() },
+                        enabled = exporting || clipState.isNotEmpty(),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (exporting) Color(0xFF9A3E45) else Color(0xFF21D4A2),
+                            contentColor = if (exporting) Color.White else Color.Black
+                        ),
                         contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 5.dp)
-                    ) { Text(if (exporting) "Exporting" else "Export", fontWeight = FontWeight.Bold, fontSize = 12.sp) }
+                    ) { Text(if (exporting) "Cancel" else "Export", fontWeight = FontWeight.Bold, fontSize = 12.sp) }
                 }
             }
 
@@ -680,6 +722,19 @@ class MainActivity : ComponentActivity() {
                         }
                         Text("Aspect ratio is applied during export with center crop. Preview canvas framing and background controls are still pending.", color = Color(0xFF8993A1), fontSize = 10.sp)
                     }
+                }
+                if (exporting) {
+                    androidx.compose.material3.LinearProgressIndicator(
+                        progress = { exportProgress },
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 3.dp),
+                        color = Color(0xFF21D4A2),
+                        trackColor = Color(0xFF303640)
+                    )
+                    Text(
+                        if (exportProgress > 0f) "Exporting · ${(exportProgress * 100).toInt()}%" else "Preparing export…",
+                        color = Color(0xFFB8C1CC), fontSize = 10.sp,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
+                    )
                 }
                 Text(status, color = Color(0xFF9299A5), fontSize = 10.sp,
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 5.dp))
