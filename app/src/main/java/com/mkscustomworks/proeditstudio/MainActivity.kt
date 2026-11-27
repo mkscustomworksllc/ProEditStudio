@@ -947,24 +947,7 @@ class MainActivity : ComponentActivity() {
             val fadeInMs = audioTrackFadeInMs.getOrNull(trackIndex) ?: 0L
             val fadeOutMs = audioTrackFadeOutMs.getOrNull(trackIndex) ?: 0L
             val sourceDurationMs = durationOf(Uri.parse(trackUri))
-            val gainBuilder = androidx.media3.common.audio.DefaultGainProvider.Builder(gain.coerceIn(0f, 1f))
-            if (fadeInMs > 0L) gainBuilder.addFadeAt(0L, fadeInMs * 1_000L, androidx.media3.common.audio.DefaultGainProvider.FADE_IN_LINEAR)
-            if (fadeOutMs > 0L) {
-                val fadeStartUs = (sourceDurationMs - fadeOutMs).coerceAtLeast(0L) * 1_000L
-                gainBuilder.addFadeAt(fadeStartUs, fadeOutMs * 1_000L, androidx.media3.common.audio.DefaultGainProvider.FADE_OUT_LINEAR)
-            }
-            val channelMixer = androidx.media3.common.audio.ChannelMixingAudioProcessor().apply {
-                for (inputChannels in 1..6) {
-                    putChannelMixingMatrix(
-                        androidx.media3.common.audio.ChannelMixingMatrix.createForConstantPower(inputChannels, 2)
-                    )
-                }
-            }
-            val audioProcessors = listOf(
-                androidx.media3.common.audio.ToInt16PcmAudioProcessor(),
-                channelMixer,
-                androidx.media3.common.audio.GainProcessor(gainBuilder.build())
-            )
+            val audioProcessors = createAudioProcessors(gain, fadeInMs, fadeOutMs, sourceDurationMs)
             val audioItem = EditedMediaItem.Builder(MediaItem.fromUri(Uri.parse(trackUri)))
                 .setRemoveVideo(true)
                 .setEffects(androidx.media3.transformer.Effects(audioProcessors, emptyList()))
