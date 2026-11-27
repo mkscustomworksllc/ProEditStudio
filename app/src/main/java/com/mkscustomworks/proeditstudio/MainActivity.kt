@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.ContentValues
 import android.content.Intent
 import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.os.Environment
@@ -96,6 +97,17 @@ class MainActivity : Activity() {
         Button(this).apply {
             text = value
             isAllCaps = false
+            textSize = 13f
+            setTextColor(Color.WHITE)
+            setPadding(dp(14), dp(8), dp(14), dp(8))
+            minHeight = dp(42)
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(12).toFloat()
+                setColor(Color.rgb(43, 50, 62))
+                setStroke(dp(1), Color.rgb(65, 76, 92))
+            }
+            elevation = dp(1).toFloat()
             setOnClickListener { action() }
         }
 
@@ -103,7 +115,7 @@ class MainActivity : Activity() {
         root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(18), dp(16), dp(20))
-            setBackgroundColor(Color.rgb(15, 18, 24))
+            setBackgroundColor(Color.rgb(16, 19, 24))
         }
         val title = makeText(titleText, 25f)
         title.setTypeface(null, android.graphics.Typeface.BOLD)
@@ -266,7 +278,14 @@ class MainActivity : Activity() {
             setPadding(0, dp(18), 0, dp(4))
         })
         root.addView(makeText("MP4 video • H.264 • Original frame size and frame rate", 12f, Color.LTGRAY))
-        exportButton = makeButton("Export video to gallery") { exportVideo() }
+        exportButton = makeButton("Export movie  →") { exportVideo() }.apply {
+            textSize = 15f
+            setBackground(GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(14).toFloat()
+                setColor(Color.rgb(35, 112, 210))
+            })
+        }
         root.addView(exportButton, matchWidth().apply { topMargin = dp(8) })
         progress = ProgressBar(this).apply { visibility = View.GONE; isIndeterminate = true }
         root.addView(progress)
@@ -284,8 +303,8 @@ class MainActivity : Activity() {
                 if (playbackState == Player.STATE_READY) {
                     durationMs = exo.duration.coerceAtLeast(0L)
                     trimEndMs = durationMs
-                    trimStartSeek.isEnabled = true
-                    trimEndSeek.isEnabled = true
+                    trimStartSeek.isEnabled = clipUris.size == 1
+                    trimEndSeek.isEnabled = clipUris.size == 1
                     syncTrimControls()
                     statusLabel.text = "Video ready. Choose a tool below, then export."
                 } else if (playbackState == Player.STATE_ENDED) {
@@ -386,6 +405,10 @@ class MainActivity : Activity() {
     }
 
     private fun setTrimStart() {
+        if (clipUris.size > 1) {
+            Toast.makeText(this, "Trim individual clips is coming next. Multi-clip export currently uses each full clip.", Toast.LENGTH_LONG).show()
+            return
+        }
         val position = player?.currentPosition ?: 0L
         if (durationMs <= 0) return
         if (position >= trimEndMs) {
@@ -397,6 +420,10 @@ class MainActivity : Activity() {
     }
 
     private fun setTrimEnd() {
+        if (clipUris.size > 1) {
+            Toast.makeText(this, "Trim individual clips is coming next. Multi-clip export currently uses each full clip.", Toast.LENGTH_LONG).show()
+            return
+        }
         val position = player?.currentPosition ?: 0L
         if (durationMs <= 0) return
         if (position <= trimStartMs) {
