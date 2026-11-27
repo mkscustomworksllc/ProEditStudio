@@ -806,6 +806,8 @@ class MainActivity : ComponentActivity() {
         var activeTool by remember { mutableStateOf("Edit") }
         var draftIn by remember(selected?.id, selected?.inMs) { mutableLongStateOf(selected?.inMs ?: 0L) }
         var draftOut by remember(selected?.id, selected?.outMs) { mutableLongStateOf(selected?.outMs ?: 1L) }
+        var draftBrightness by remember(selected?.id, selected?.brightness) { mutableStateOf(selected?.brightness ?: 0f) }
+        var draftContrast by remember(selected?.id, selected?.contrast) { mutableStateOf(selected?.contrast ?: 0f) }
 
         Column(Modifier.fillMaxSize().background(Color(0xFF08090D)).safeDrawingPadding()) {
             // Project toolbar
@@ -1013,9 +1015,9 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                         Text("Brightness · ${String.format(Locale.US, "%.2f", selected?.brightness ?: 0f)}", color = Color(0xFFB8C1CC), fontSize = 10.sp)
-                        Slider(value = selected?.brightness ?: 0f, onValueChange = { setSelectedColor(brightness = it) }, valueRange = -1f..1f, enabled = selected != null)
+                        Slider(value = draftBrightness, onValueChange = { draftBrightness = it }, onValueChangeFinished = { setSelectedColor(brightness = draftBrightness) }, valueRange = -1f..1f, enabled = selected != null)
                         Text("Contrast · ${String.format(Locale.US, "%.2f", selected?.contrast ?: 0f)}", color = Color(0xFFB8C1CC), fontSize = 10.sp)
-                        Slider(value = selected?.contrast ?: 0f, onValueChange = { setSelectedColor(contrast = it) }, valueRange = -1f..1f, enabled = selected != null)
+                        Slider(value = draftContrast, onValueChange = { draftContrast = it }, onValueChangeFinished = { setSelectedColor(contrast = draftContrast) }, valueRange = -1f..1f, enabled = selected != null)
                         Text("Rotation, brightness and contrast are applied to the selected clip in preview and export.", color = Color(0xFF8993A1), fontSize = 10.sp)
                     }
                     "Export" -> Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
