@@ -837,6 +837,42 @@ class MainActivity : ComponentActivity() {
         status = "Export cancelled"
     }
 
+    private fun hasAudioTrack(uri: String): Boolean {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(this, Uri.parse(uri))
+            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO) == "yes"
+        } catch (_: Exception) {
+            false
+        } finally {
+            try { retriever.release() } catch (_: Exception) { }
+        }
+    }
+
+    private fun createAudioProcessors(
+        gain: Float,
+        fadeInMs: Long = 0L,
+        fadeOutMs: Long = 0L,
+        sourceDurationMs: Long = 0L
+    ): List<androidx.media3.common.audio.AudioProcessor> {
+        val gainBuilder = androidx.media3.common.audio.DefaultGainProvider.Builder(gain.coerceIn(0f, 1f))
+        if (fadeInMs > 0L) gainBuilder.addFadeAt(0L, fadeInMs * 1_000L, androidx.media3.common.audio.DefaultGainProvider.FADE_IN_LINEAR)
+        if (fadeOutMs > 0L && sourceDurationMs > 0L) {
+            val fadeStartUs = (sourceDurationMs - fadeOutMs).coerceAtLeast(0L) * 1_000L
+            gainBuilder.addFadeAt(fadeStartUs, fadeOutMs * 1_000L, androidx.media3.common.audio.DefaultGainProvider.FADE_OUT_LINEAR)
+        }
+        val channelMixer = androidx.media3.common.audio.ChannelMixingAudioProcessor().apply {
+            for (inputChannels in 1..6) {
+                putChannelMixingMatrix(androidx.media3.common.audio.ChannelMixingMatrix.createForConstantPower(inputChannels, 2))
+            }
+        }
+        return listOf(
+            androidx.media3.common.audio.ToInt16PcmAudioProcessor(),
+            channelMixer,
+            androidx.media3.common.audio.GainProcessor(gainBuilder.build())
+        )
+    }
+
     private fun exportProject() {
         if (clipState.isEmpty() || exporting) return
         val outputDirectory = getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: cacheDir
