@@ -145,6 +145,52 @@ class TimelineEngineTest {
         assertEquals(3_000L, updated.durationMs)
     }
 
+    @Test fun rippleDeleteShiftsAudioTextOverlayAndMarkersTogether() {
+        val video = VideoClip(sourceUri = "content://video/main", sourceDurationMs = 4_000L)
+        val after = VideoClip(sourceUri = "content://video/after", sourceDurationMs = 2_000L, timelineStartMs = 4_000L)
+        val audio = AudioClip(sourceUri = "content://audio/music", sourceDurationMs = 3_000L, timelineStartMs = 5_000L)
+        val text = TextLayer(text = "Title", timelineStartMs = 5_000L, durationMs = 1_000L)
+        val overlay = OverlayLayer(sourceUri = "content://image/logo", timelineStartMs = 6_000L, durationMs = 1_000L)
+        val base = EditorProject(videoTracks = listOf(listOf(video, after)), audioTracks = listOf(listOf(audio)), textLayers = listOf(text), overlayLayers = listOf(overlay))
+        val marked = TimelineEngine.addMarker(base, 5_500L, "Beat")
+        val result = TimelineEngine.deleteVideo(marked, video.id, ripple = true)
+        assertEquals(0L, result.videoTracks.first().single().timelineStartMs)
+        assertEquals(1_000L, result.audioTracks.first().single().timelineStartMs)
+        assertEquals(1_000L, result.textLayers.single().timelineStartMs)
+        assertEquals(2_000L, result.overlayLayers.single().timelineStartMs)
+        assertEquals(1_500L, result.markers.single().positionMs)
+    }
+
+    @Test fun audioSplitAndDuplicatePreserveSourceContinuity() {
+        val audio = AudioClip(sourceUri = "content://audio/music", sourceDurationMs = 8_000L, timelineStartMs = 1_000L)
+        val base = TimelineEngine.addAudio(EditorProject(), audio)
+        val split = TimelineEngine.splitAudio(base, audio.id, 4_000L)
+        val pair = split.audioTracks.single().sortedBy { it.timelineStartMs }
+        assertEquals(3_000L, pair[0].sourceOutMs)
+        assertEquals(3_000L, pair[1].sourceInMs)
+        assertEquals(4_000L, pair[1].timelineStartMs)
+        val duplicate = TimelineEngine.duplicateAudio(split, pair[0].id, 8_000L)
+        assertEquals(3, duplicate.audioTracks.single().size)
+    }
+
+    @Test fun videoCanMoveBetweenIndependentTracks() {
+        val clip = VideoClip(sourceUri = "content://video/pip", sourceDurationMs = 2_000L)
+        val base = TimelineEngine.appendVideo(EditorProject(), clip)
+        val moved = TimelineEngine.moveVideoToTrack(base, clip.id, 1, 5_000L)
+        assertTrue(moved.videoTracks[0].isEmpty())
+        assertEquals(5_000L, moved.videoTracks[1].single().timelineStartMs)
+    }
+
+    @Test fun markersAreSortedAndCanBeMovedOrDeleted() {
+        val base = EditorProject()
+        val first = TimelineEngine.addMarker(base, 500L, "A")
+        val second = TimelineEngine.addMarker(first, 100L, "B")
+        assertEquals(100L, second.markers.first().positionMs)
+        val moved = TimelineEngine.moveMarker(second, first.markers.single().id, 250L)
+        assertEquals(250L, moved.markers.last().positionMs)
+        assertTrue(TimelineEngine.deleteMarker(moved, first.markers.single().id).markers.isEmpty())
+    }
+
     @Test fun reverseFlagIsStoredOnTargetClipOnly() {
         val clip = VideoClip(sourceUri = "content://video/reverse", sourceDurationMs = 10_000L)
         val project = TimelineEngine.appendVideo(EditorProject(), clip)
