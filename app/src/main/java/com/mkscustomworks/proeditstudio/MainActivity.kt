@@ -104,7 +104,8 @@ private data class EditClip(
     val isImage: Boolean = false,
     val rotationDegrees: Float = 0f,
     val brightness: Float = 0f,
-    val contrast: Float = 0f
+    val contrast: Float = 0f,
+    val scale: Float = 1f
 ) {
     val lengthMs: Long get() = ((outMs - inMs).coerceAtLeast(0L) / speed.coerceIn(0.25f, 4f)).toLong()
 }
@@ -190,7 +191,8 @@ class MainActivity : ComponentActivity() {
 
     private fun videoEffectsFor(clip: EditClip): List<androidx.media3.common.Effect> {
         val effects = mutableListOf<androidx.media3.common.Effect>()
-        if (clip.rotationDegrees != 0f) effects.add(androidx.media3.effect.ScaleAndRotateTransformation.Builder().setRotationDegrees(clip.rotationDegrees).build())
+        if (clip.rotationDegrees != 0f || clip.scale != 1f) effects.add(androidx.media3.effect.ScaleAndRotateTransformation.Builder()
+            .setRotationDegrees(clip.rotationDegrees).setScale(clip.scale, clip.scale).build())
         if (clip.brightness != 0f) effects.add(androidx.media3.effect.Brightness(clip.brightness.coerceIn(-1f, 1f)))
         if (clip.contrast != 0f) effects.add(androidx.media3.effect.Contrast(clip.contrast.coerceIn(-1f, 1f)))
         return effects
@@ -275,6 +277,18 @@ class MainActivity : ComponentActivity() {
         applySelectedPreviewEffects()
         saveProject()
         status = "Clip rotation set to ${rotation.toInt()}°"
+    }
+
+    private fun setSelectedScale(scale: Float) {
+        if (selectedClip !in clipState.indices) return
+        val nextScale = scale.coerceIn(0.5f, 2.5f)
+        val current = clipState[selectedClip]
+        if (current.scale == nextScale) return
+        rememberUndo()
+        clipState[selectedClip] = current.copy(scale = nextScale)
+        applySelectedPreviewEffects()
+        saveProject()
+        status = "Clip zoom set to ${String.format(Locale.US, "%.2f", nextScale)}x"
     }
 
     private fun setSelectedColor(brightness: Float? = null, contrast: Float? = null) {
@@ -379,7 +393,7 @@ class MainActivity : ComponentActivity() {
         val json = JSONArray()
         clipState.forEach { clip ->
             json.put(JSONObject().put("uri", clip.uri).put("duration", clip.durationMs)
-                .put("in", clip.inMs).put("out", clip.outMs).put("speed", clip.speed).put("id", clip.id).put("image", clip.isImage).put("rotation", clip.rotationDegrees).put("brightness", clip.brightness).put("contrast", clip.contrast))
+                .put("in", clip.inMs).put("out", clip.outMs).put("speed", clip.speed).put("id", clip.id).put("image", clip.isImage).put("rotation", clip.rotationDegrees).put("brightness", clip.brightness).put("contrast", clip.contrast).put("scale", clip.scale))
         }
         val preferences = getSharedPreferences("proeditstudio_project", MODE_PRIVATE)
         val snapshot = JSONObject()
@@ -468,7 +482,7 @@ class MainActivity : ComponentActivity() {
                 val item = json.getJSONObject(i)
                 val uri = item.getString("uri")
                 clipState.add(EditClip(uri, item.getLong("duration"), item.getLong("in"), item.getLong("out"), item.optLong("id", System.nanoTime()), item.optDouble("speed", 1.0).toFloat().coerceIn(0.25f, 4f), item.optBoolean("image", false), item.optDouble("rotation", 0.0).toFloat(),
-                item.optDouble("brightness", 0.0).toFloat(), item.optDouble("contrast", 0.0).toFloat()))
+                item.optDouble("brightness", 0.0).toFloat(), item.optDouble("contrast", 0.0).toFloat(), item.optDouble("scale", 1.0).toFloat().coerceIn(0.5f, 2.5f)))
             }
             status = if (clipState.isEmpty()) "Import videos to start a project" else "Project restored · ${clipState.size} clips"
         } catch (_: Exception) {
@@ -497,7 +511,8 @@ class MainActivity : ComponentActivity() {
                 item.optLong("id", System.nanoTime()),
                 item.optDouble("speed", 1.0).toFloat().coerceIn(0.25f, 4f),
                 item.optBoolean("image", false), item.optDouble("rotation", 0.0).toFloat(),
-                item.optDouble("brightness", 0.0).toFloat(), item.optDouble("contrast", 0.0).toFloat()
+                item.optDouble("brightness", 0.0).toFloat(), item.optDouble("contrast", 0.0).toFloat(),
+                item.optDouble("scale", 1.0).toFloat().coerceIn(0.5f, 2.5f)
             ))
         }
         audioTrackUris.clear()
@@ -1038,6 +1053,9 @@ class MainActivity : ComponentActivity() {
                                 ToolAction("${degrees.toInt()}°", selected != null) { setSelectedRotation(degrees) }
                             }
                         }
+                        var draftScale by remember(selected?.id, selected?.scale) { mutableStateOf(selected?.scale ?: 1f) }
+                        Text("Scale / zoom · ${String.format(Locale.US, "%.2f", draftScale)}x", color = Color(0xFFB8C1CC), fontSize = 10.sp)
+                        Slider(value = draftScale, onValueChange = { draftScale = it }, onValueChangeFinished = { setSelectedScale(draftScale) }, valueRange = 0.5f..2.5f, enabled = selected != null)
                         Text("Brightness · ${String.format(Locale.US, "%.2f", selected?.brightness ?: 0f)}", color = Color(0xFFB8C1CC), fontSize = 10.sp)
                         Slider(value = draftBrightness, onValueChange = { draftBrightness = it }, onValueChangeFinished = { setSelectedColor(brightness = draftBrightness) }, valueRange = -1f..1f, enabled = selected != null)
                         Text("Contrast · ${String.format(Locale.US, "%.2f", selected?.contrast ?: 0f)}", color = Color(0xFFB8C1CC), fontSize = 10.sp)
