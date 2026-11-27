@@ -1654,6 +1654,9 @@ class MainActivity : ComponentActivity() {
                         val sourceOffset = if (looping && sourceLength > 0L) localTimelineMs % sourceLength else localTimelineMs
                         val target = (audioClip?.sourceInMs ?: 0L) + sourceOffset
                         val baseGain = audioClip?.volume ?: audioTrackVolumes.getOrNull(audioIndex) ?: 1f
+                        val keyframedGain = audioClip?.let {
+                            TimelineRenderPlanner.evaluate(it.volumeKeyframes, localTimelineMs, baseGain)
+                        } ?: baseGain
                         val audioDurationMs = audioClip?.sourceOutMs ?: audioPlayer.duration.takeIf { it > 0L && it != C.TIME_UNSET } ?: 0L
                         val fadeIn = audioClip?.fadeInMs ?: audioTrackFadeInMs.getOrNull(audioIndex) ?: 0L
                         val fadeOut = audioClip?.fadeOutMs ?: audioTrackFadeOutMs.getOrNull(audioIndex) ?: 0L
@@ -1662,7 +1665,7 @@ class MainActivity : ComponentActivity() {
                         if (fadeOut > 0L && audioDurationMs > 0L && target > audioDurationMs - fadeOut) {
                             fadeGain *= ((audioDurationMs - target).toFloat() / fadeOut).coerceIn(0f, 1f)
                         }
-                        audioPlayer.volume = baseGain * fadeGain
+                        audioPlayer.volume = keyframedGain * fadeGain
                         if (!audioPlayer.isPlaying || kotlin.math.abs(audioPlayer.currentPosition - target) > 350L) {
                             audioPlayer.seekTo(target)
                         }
@@ -2014,6 +2017,33 @@ class MainActivity : ComponentActivity() {
                             if (index in audioTrackVolumes.indices) audioTrackVolumes[index] = value
                             audioPlayers.getOrNull(index)?.volume = value
                         }, onValueChangeFinished = { volumeUndoRecorded = false; saveProject() }, valueRange = 0f..1f, modifier = Modifier.height(22.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            ToolAction("Set volume keyframe", timelineAudio != null) {
+                                timelineAudio?.let { clip ->
+                                    val localTime = (playhead - clip.timelineStartMs).coerceIn(0L, clip.sourceLengthMs)
+                                    rememberUndo()
+                                    editorProject = TimelineEngine.setAudioVolumeKeyframe(
+                                        editorProject, clip.id, localTime, audioTrackVolumes.getOrNull(index) ?: clip.volume
+                                    )
+                                    projectHistory.commit(editorProject)
+                                    saveProject()
+                                    status = "Audio volume keyframe added at ${timeText(playhead)}"
+                                }
+                            }
+                            ToolAction("Clear volume keyframes", timelineAudio?.volumeKeyframes?.isNotEmpty() == true) {
+                                timelineAudio?.let { clip ->
+                                    rememberUndo()
+                                    val tracks = editorProject.audioTracks.map { track ->
+                                        track.map { if (it.id == clip.id) it.copy(volumeKeyframes = emptyList()) else it }
+                                    }
+                                    editorProject = editorProject.copy(audioTracks = tracks).touch()
+                                    projectHistory.commit(editorProject)
+                                    saveProject()
+                                    status = "Audio volume keyframes cleared"
+                                }
+                            }
+                        }
+                        Text("Volume keyframes animate playback; export currently uses the clip's base volume and fades.", color = Color(0xFF8993A1), fontSize = 9.sp)
                         Text("Fade in", color = Color(0xFF8993A1), fontSize = 9.sp)
                         var fadeInUndoRecorded by remember(index) { mutableStateOf(false) }
                         Slider(value = (audioTrackFadeInMs.getOrNull(index) ?: 0L).toFloat(), onValueChange = { value ->
