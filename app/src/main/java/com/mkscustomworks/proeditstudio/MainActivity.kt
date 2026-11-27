@@ -492,7 +492,8 @@ class MainActivity : ComponentActivity() {
                 item.getString("uri"), item.getLong("duration"), item.getLong("in"), item.getLong("out"),
                 item.optLong("id", System.nanoTime()),
                 item.optDouble("speed", 1.0).toFloat().coerceIn(0.25f, 4f),
-                item.optBoolean("image", false), item.optDouble("rotation", 0.0).toFloat()
+                item.optBoolean("image", false), item.optDouble("rotation", 0.0).toFloat(),
+                item.optDouble("brightness", 0.0).toFloat(), item.optDouble("contrast", 0.0).toFloat()
             ))
         }
         audioTrackUris.clear()
