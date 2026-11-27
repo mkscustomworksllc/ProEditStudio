@@ -77,6 +77,8 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.C
 import androidx.media3.common.audio.SpeedProvider
 import androidx.media3.common.Player
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.AudioAttributes
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import androidx.media3.transformer.Composition
@@ -161,6 +163,8 @@ class MainActivity : ComponentActivity() {
     private val audioTrackFadeOutMs = mutableStateListOf<Long>()
     private val audioTrackLooping = mutableStateListOf<Boolean>()
     private var player: ExoPlayer? = null
+    private var previewEffectsApplied = false
+    private var playbackDiagnostic by mutableStateOf("Player not initialized")
     private var activeTransformer: Transformer? = null
     private var activeExportFile: File? = null
     private var voiceRecorder: MediaRecorder? = null
@@ -318,13 +322,32 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun applySelectedPreviewEffects() {
-        clipState.getOrNull(selectedClip)?.let { player?.setVideoEffects(videoEffectsFor(it)) }
+        val p = player ?: return
+        val effects = clipState.getOrNull(selectedClip)?.let { videoEffectsFor(it) }.orEmpty()
+        // Keep the common unfiltered playback path on the platform's direct decoder surface.
+        if (effects.isNotEmpty()) {
+            try {
+                p.setVideoEffects(effects)
+                previewEffectsApplied = true
+            } catch (error: Exception) {
+                previewEffectsApplied = false
+                playbackDiagnostic = "Preview effect unavailable: ${error.message ?: error.javaClass.simpleName}"
+            }
+        } else if (previewEffectsApplied) {
+            try { p.setVideoEffects(emptyList()) } catch (_: Exception) { }
+            previewEffectsApplied = false
+        }
     }
 
     private fun rebuildPlaylist(index: Int = selectedClip, localPositionMs: Long = 0L, autoPlay: Boolean = false) {
-        val p = player ?: return
+        val p = player ?: run {
+            status = "Preview player is not ready yet"
+            return
+        }
         if (clipState.isEmpty()) {
+            p.playWhenReady = false
             p.clearMediaItems()
+            playbackDiagnostic = "No media loaded"
             return
         }
         val items = clipState.map { clip ->
@@ -341,11 +364,21 @@ class MainActivity : ComponentActivity() {
             builder.build()
         }
         val target = index.coerceIn(0, items.lastIndex)
-        p.setVideoEffects(videoEffectsFor(clipState[target]))
+        val effects = videoEffectsFor(clipState[target])
+        if (effects.isNotEmpty()) {
+            try { p.setVideoEffects(effects); previewEffectsApplied = true }
+            catch (error: Exception) {
+                previewEffectsApplied = false
+                playbackDiagnostic = "Preview effect unavailable: ${error.message ?: error.javaClass.simpleName}"
+            }
+        }
         p.volume = if (clipState[target].muted) 0f else clipState[target].volume
-        p.setMediaItems(items, target, localPositionMs.coerceAtLeast(0L))
+        p.playWhenReady = false
+        p.setMediaItems(items, target, localPositionMs.coerceIn(0L, (clipState[target].outMs - clipState[target].inMs).coerceAtLeast(0L)))
         p.prepare()
+        p.playWhenReady = autoPlay
         if (autoPlay) p.play() else p.pause()
+        playbackDiagnostic = "Preparing ${items.size} clip(s)"
     }
 
     private fun seekTimeline(positionMs: Long) {
@@ -1114,7 +1147,17 @@ class MainActivity : ComponentActivity() {
                 status = "${audioTrackUris.size} local audio track(s) added"
             }
         }
-        val exo = remember { ExoPlayer.Builder(context).build().also { player = it } }
+        val exo = remember {
+            ExoPlayer.Builder(context).build().apply {
+                setAudioAttributes(
+                    AudioAttributes.Builder().setUsage(C.USAGE_MEDIA)
+                        .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true
+                )
+                repeatMode = Player.REPEAT_MODE_OFF
+                playWhenReady = false
+                player = this
+            }
+        }
         val audioPlayers = remember { mutableStateListOf<ExoPlayer>() }
         LaunchedEffect(audioTrackUris.toList()) {
             audioPlayers.forEach { it.release() }
@@ -1131,7 +1174,35 @@ class MainActivity : ComponentActivity() {
             }
         }
         DisposableEffect(exo) {
+            val listener = object : Player.Listener {
+                override fun onPlaybackStateChanged(playbackState: Int) {
+                    playbackDiagnostic = when (playbackState) {
+                        Player.STATE_IDLE -> "Player idle"
+                        Player.STATE_BUFFERING -> "Buffering…"
+                        Player.STATE_READY -> if (exo.playWhenReady) "Ready to play" else "Ready · paused"
+                        Player.STATE_ENDED -> "Playback complete"
+                        else -> "Player state $playbackState"
+                    }
+                }
+                override fun onIsPlayingChanged(isPlayingNow: Boolean) {
+                    if (isPlayingNow) playbackDiagnostic = "Playing"
+                }
+                override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                    val index = exo.currentMediaItemIndex
+                    if (index in clipState.indices) {
+                        selectedClip = index
+                        exo.volume = if (clipState[index].muted) 0f else clipState[index].volume
+                        applySelectedPreviewEffects()
+                    }
+                }
+                override fun onPlayerError(error: PlaybackException) {
+                    playbackDiagnostic = "Playback error ${error.errorCodeName}: ${error.message ?: "Unsupported media"}"
+                    status = playbackDiagnostic
+                }
+            }
+            exo.addListener(listener)
             onDispose {
+                exo.removeListener(listener)
                 audioPlayers.forEach { it.release() }
                 audioPlayers.clear()
                 exo.release()
@@ -1187,7 +1258,7 @@ class MainActivity : ComponentActivity() {
                         selectedClip = index
                         clipState.getOrNull(index)?.let { clip ->
                             exo.volume = if (clip.muted) 0f else clip.volume
-                            exo.setVideoEffects(videoEffectsFor(clip))
+                            applySelectedPreviewEffects()
                         }
                     }
                     clipState.take(index).sumOf { it.lengthMs } + (exo.currentPosition / clipState[index].speed).toLong()
@@ -1274,13 +1345,25 @@ class MainActivity : ComponentActivity() {
                         exo.seekTo((exo.currentMediaItemIndex - 1).coerceAtLeast(0), 0L)
                     })
                     Text(if (isPlaying) "Ⅱ" else "▶", color = Color.White, fontSize = 22.sp,
-                        modifier = Modifier.clickable(enabled = clipState.isNotEmpty()) { if (exo.isPlaying) exo.pause() else exo.play() })
+                        modifier = Modifier.clickable(enabled = clipState.isNotEmpty()) {
+                            if (exo.isPlaying || exo.playWhenReady) {
+                                exo.pause()
+                            } else {
+                                if (exo.mediaItemCount == 0) rebuildPlaylist(selectedClip, 0L)
+                                if (exo.playbackState == Player.STATE_IDLE) exo.prepare()
+                                if (exo.playbackState == Player.STATE_ENDED) exo.seekTo(0L)
+                                exo.playWhenReady = true
+                                exo.play()
+                            }
+                        })
                     Text("⏭", color = Color.White, modifier = Modifier.clickable(enabled = clipState.isNotEmpty()) {
                         exo.seekTo((exo.currentMediaItemIndex + 1).coerceAtMost((clipState.size - 1).coerceAtLeast(0)), 0L)
                     })
                 }
                 Text(timeText(total), color = Color(0xFF9299A5), fontSize = 12.sp)
             }
+            Text(playbackDiagnostic, color = if (playbackDiagnostic.startsWith("Playback error")) Color(0xFFFF7D7D) else Color(0xFF7F8997),
+                fontSize = 9.sp, modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 2.dp))
 
             // Timeline panel
             Column(Modifier.fillMaxWidth().background(Color(0xFF15171D)).padding(top = 10.dp, bottom = 8.dp)) {
