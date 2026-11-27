@@ -27,6 +27,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.EditedMediaItem
+import androidx.media3.transformer.EditedMediaItemSequence
 import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.Transformer
@@ -51,6 +52,8 @@ class MainActivity : Activity() {
     private var isChangingTrim = false
     private var player: ExoPlayer? = null
     private var selectedUri: Uri? = null
+    private val clipUris = mutableListOf<Uri>()
+    private lateinit var clipListPanel: LinearLayout
     private var durationMs = 0L
     private var trimStartMs = 0L
     private var trimEndMs = 0L
@@ -115,11 +118,11 @@ class MainActivity : Activity() {
 
     private fun showHome() {
         baseScreen("ProEditStudio")
-        root.addView(makeText("Create a new video project", 18f))
+        root.addView(makeText("Your next video starts here", 18f))
         root.addView(makeText("Import a video from your phone to start editing. Your source video stays on your device.", 14f, Color.LTGRAY).apply {
             setPadding(0, dp(8), 0, dp(20))
         })
-        root.addView(makeButton("＋  Import video") { openVideoPicker() }, matchWidth())
+        root.addView(makeButton("＋  Create project · Import videos") { openVideoPicker() }, matchWidth())
         root.addView(makeText("Current tools", 17f).apply { setPadding(0, dp(28), 0, dp(8)) })
         root.addView(makeText("• Video preview and playback\n• Timeline scrubbing\n• Set trim start and end\n• Export trimmed MP4 to your gallery\n\nMore editing tools will be added in later builds.", 14f, Color.rgb(190, 198, 210)))
     }
@@ -131,6 +134,7 @@ class MainActivity : Activity() {
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "video/*"
+            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
         }
         startActivityForResult(intent, REQUEST_VIDEO)
@@ -140,24 +144,30 @@ class MainActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == REQUEST_VIDEO && resultCode == RESULT_OK) {
-            val uri = data?.data ?: return
-            try {
-                contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            } catch (_: SecurityException) { }
-            selectedUri = uri
-            openEditor(uri)
+            val picked = mutableListOf<Uri>()
+            data?.clipData?.let { clips -> for (i in 0 until clips.itemCount) picked.add(clips.getItemAt(i).uri) }
+            data?.data?.let { if (picked.isEmpty()) picked.add(it) }
+            if (picked.isEmpty()) return
+            picked.forEach { uri ->
+                try { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: SecurityException) { }
+                if (!clipUris.contains(uri)) clipUris.add(uri)
+            }
+            openEditor(clipUris.toList())
         }
     }
 
-    private fun openEditor(uri: Uri) {
+    private fun openEditor(uris: List<Uri>) {
         player?.release()
+        clipUris.clear()
+        clipUris.addAll(uris)
+        selectedUri = clipUris.firstOrNull()
         durationMs = 0L
         trimStartMs = 0L
         trimEndMs = 0L
-        baseScreen("Video editor")
+        baseScreen("ProEditStudio")
         val topRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        topRow.addView(makeButton("‹ Projects") { player?.release(); player = null; showHome() }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        topRow.addView(makeText("DRAFT PROJECT", 11f, Color.rgb(130, 190, 255)), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        topRow.addView(makeButton("‹  Back to projects") { player?.release(); player = null; clipUris.clear(); showHome() }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.2f))
+        topRow.addView(makeButton("＋ Add videos") { openVideoPicker() }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         root.addView(topRow)
 
         playerView = PlayerView(this).apply {
@@ -205,6 +215,10 @@ class MainActivity : Activity() {
             })
         }
         root.addView(timeline)
+        root.addView(makeText("TIMELINE", 12f, Color.rgb(155, 190, 225)).apply { setPadding(0, dp(12), 0, dp(5)) })
+        clipListPanel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(10), dp(8), dp(10), dp(8)); setBackgroundColor(Color.rgb(31, 35, 43)) }
+        root.addView(clipListPanel, matchWidth())
+        refreshClipList()
 
         root.addView(makeText("TRIM CLIP", 16f).apply {
             setTypeface(null, android.graphics.Typeface.BOLD)
@@ -263,7 +277,7 @@ class MainActivity : Activity() {
         val exo = ExoPlayer.Builder(this).build()
         player = exo
         playerView.player = exo
-        exo.setMediaItem(MediaItem.fromUri(uri))
+        exo.setMediaItems(clipUris.map { MediaItem.fromUri(it) })
         exo.prepare()
         exo.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
@@ -282,6 +296,32 @@ class MainActivity : Activity() {
                 statusLabel.text = "Couldn't play this video format: ${error.message ?: "unknown error"}"
             }
         })
+    }
+
+    private fun refreshClipList() {
+        if (!::clipListPanel.isInitialized) return
+        clipListPanel.removeAllViews()
+        clipUris.forEachIndexed { index, uri ->
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            row.addView(makeText("Clip ${index + 1}", 13f, Color.WHITE), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            row.addView(makeButton("↑") { if (index > 0) { val v = clipUris.removeAt(index); clipUris.add(index - 1, v); rebuildPlaylist() } })
+            row.addView(makeButton("↓") { if (index < clipUris.lastIndex) { val v = clipUris.removeAt(index); clipUris.add(index + 1, v); rebuildPlaylist() } })
+            row.addView(makeButton("×") { if (clipUris.size > 1) { clipUris.removeAt(index); rebuildPlaylist() } })
+            clipListPanel.addView(row)
+        }
+        clipListPanel.addView(makeButton("＋ Add more clips") { openVideoPicker() }, matchWidth())
+    }
+
+    private fun rebuildPlaylist() {
+        val exo = player ?: return
+        exo.setMediaItems(clipUris.map { MediaItem.fromUri(it) })
+        exo.prepare()
+        exo.seekToDefaultPosition(0)
+        selectedUri = clipUris.firstOrNull()
+        durationMs = 0L
+        trimStartMs = 0L
+        trimEndMs = 0L
+        refreshClipList()
     }
 
     private fun syncTrimControls() {
@@ -375,7 +415,7 @@ class MainActivity : Activity() {
 
     private fun exportVideo() {
         val uri = selectedUri ?: return
-        if (durationMs <= 0L || trimEndMs <= trimStartMs) {
+        if (durationMs <= 0L || (clipUris.size == 1 && trimEndMs <= trimStartMs)) {
             Toast.makeText(this, "Wait for the video to load and check your trim points.", Toast.LENGTH_LONG).show()
             return
         }
@@ -383,14 +423,16 @@ class MainActivity : Activity() {
         val outputFile = File(outputDir, "ProEditStudio_${System.currentTimeMillis()}.mp4")
         exportButton.isEnabled = false
         progress.visibility = View.VISIBLE
-        statusLabel.text = "Exporting MP4… Keep ProEditStudio open."
-        val clipping = MediaItem.ClippingConfiguration.Builder()
-            .setStartPositionMs(trimStartMs)
-            .setEndPositionMs(trimEndMs)
-            .build()
-        val item = EditedMediaItem.Builder(
-            MediaItem.Builder().setUri(uri).setClippingConfiguration(clipping).build()
-        ).build()
+        statusLabel.text = if (clipUris.size > 1) "Combining ${clipUris.size} clips…" else "Exporting MP4…"
+        val editedItems = clipUris.map { clipUri ->
+            val media = if (clipUris.size == 1) {
+                val clipping = MediaItem.ClippingConfiguration.Builder().setStartPositionMs(trimStartMs).setEndPositionMs(trimEndMs).build()
+                MediaItem.Builder().setUri(clipUri).setClippingConfiguration(clipping).build()
+            } else MediaItem.fromUri(clipUri)
+            EditedMediaItem.Builder(media).build()
+        }
+        val sequence = EditedMediaItemSequence.withAudioAndVideoFrom(editedItems)
+        val composition = Composition.Builder(sequence).build()
         val engine = Transformer.Builder(this)
             .addListener(object : Transformer.Listener {
                 override fun onCompleted(composition: Composition, exportResult: ExportResult) {
@@ -428,7 +470,7 @@ class MainActivity : Activity() {
             }).build()
         transformer = engine
         try {
-            engine.start(item, outputFile.absolutePath)
+            engine.start(composition, outputFile.absolutePath)
         } catch (e: Exception) {
             exportButton.isEnabled = true
             progress.visibility = View.GONE
