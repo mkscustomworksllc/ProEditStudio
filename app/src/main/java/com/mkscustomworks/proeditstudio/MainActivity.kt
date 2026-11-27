@@ -105,11 +105,12 @@ class MainActivity : Activity() {
     ) : CanvasOverlay(true) {
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK }
         override fun onDraw(canvas: Canvas, presentationTimeUs: Long) {
+            val activeFadeDurationUs = if (clipDurationUs > 0L) minOf(fadeDurationUs, clipDurationUs) else fadeDurationUs
             val alphaFraction = if (fadeOut) {
-                val fadeStartUs = (clipDurationUs - fadeDurationUs).coerceAtLeast(0L)
-                ((presentationTimeUs - fadeStartUs).toFloat() / fadeDurationUs).coerceIn(0f, 1f)
+                val fadeStartUs = (clipDurationUs - activeFadeDurationUs).coerceAtLeast(0L)
+                ((presentationTimeUs - fadeStartUs).toFloat() / activeFadeDurationUs).coerceIn(0f, 1f)
             } else {
-                (1f - presentationTimeUs.toFloat() / fadeDurationUs).coerceIn(0f, 1f)
+                (1f - presentationTimeUs.toFloat() / activeFadeDurationUs).coerceIn(0f, 1f)
             }
             paint.alpha = (alphaFraction * 255f).toInt()
             canvas.drawRect(0f, 0f, canvas.width.toFloat(), canvas.height.toFloat(), paint)
@@ -145,7 +146,7 @@ class MainActivity : Activity() {
                     playButton.text = "Play"
                 }
                 if (p.isPlaying && windowIndex < clipUris.lastIndex &&
-                    transitionTypes[windowIndex] == "Fade" && remaining > 0L && remaining <= 350L &&
+                    transitionTypes[windowIndex] == "Fade" && remaining > 0L && remaining <= 450L &&
                     transitionFadeBoundary != windowIndex) {
                     transitionFadeBoundary = windowIndex
                     playerView.animate().cancel()
@@ -409,7 +410,7 @@ class MainActivity : Activity() {
                 if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO && selectedClipIndex > 0 &&
                     transitionTypes[selectedClipIndex - 1] == "Fade") {
                     playerView.alpha = 0f
-                    playerView.animate().alpha(1f).setDuration(350L).start()
+                    playerView.animate().alpha(1f).setDuration(450L).start()
                 } else {
                     playerView.animate().cancel()
                     playerView.alpha = 1f
