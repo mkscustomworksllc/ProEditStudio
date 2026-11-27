@@ -54,6 +54,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -1684,6 +1685,10 @@ class MainActivity : ComponentActivity() {
         val timelineFrame = remember(editorProject, playhead) {
             TimelineRenderPlanner.at(editorProject, playhead)
         }
+        val selectedModelClip = editorProject.videoTracks.firstOrNull()?.getOrNull(selectedClip)
+        val mainVideoOpacity = selectedModelClip?.let { model ->
+            timelineFrame.video.firstOrNull { it.clip.id == model.id }?.opacity
+        } ?: 1f
         LaunchedEffect(selected?.id, selected?.speed) { exo.setPlaybackSpeed(selected?.speed ?: 1f) }
         val total = (editorProject.videoTracks.flatten().maxOfOrNull { it.timelineEndMs }
             ?: clipState.sumOf { it.lengthMs }).coerceAtLeast(1L)
@@ -1739,7 +1744,28 @@ class MainActivity : ComponentActivity() {
                             player = exo
                             setShutterBackgroundColor(android.graphics.Color.BLACK)
                         }
-                    }, update = { it.player = exo }, modifier = Modifier.fillMaxSize())
+                    }, update = { it.player = exo },
+                        modifier = Modifier.fillMaxSize().graphicsLayer { alpha = mainVideoOpacity })
+                    timelineFrame.video.filter { it.clip.id != selectedModelClip?.id }
+                        .sortedBy { it.trackIndex }.forEach { layerFrame ->
+                            val legacyId = layerFrame.clip.id.toLongOrNull() ?: layerFrame.clip.id.hashCode().toLong()
+                            val imageLayer = clipState.firstOrNull { it.id == legacyId }?.isImage == true
+                            key(layerFrame.clip.id) {
+                                TimelineVideoLayer(
+                                    frame = layerFrame,
+                                    playing = isPlaying,
+                                    isImage = imageLayer,
+                                    modifier = Modifier.fillMaxSize().graphicsLayer {
+                                        alpha = layerFrame.opacity
+                                        scaleX = layerFrame.transform.scaleX
+                                        scaleY = layerFrame.transform.scaleY
+                                        rotationZ = layerFrame.transform.rotationDegrees
+                                        translationX = layerFrame.transform.x * size.width / 2f
+                                        translationY = -layerFrame.transform.y * size.height / 2f
+                                    }
+                                )
+                            }
+                        }
                     timelineFrame.overlays.forEach { overlayFrame ->
                         if (overlayFrame.layer.sourceUri == overlayImageUri && overlayBitmap != null) {
                             Image(
