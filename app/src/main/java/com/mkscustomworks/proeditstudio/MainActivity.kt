@@ -1291,10 +1291,10 @@ class MainActivity : ComponentActivity() {
         }
 
         val compositorSettings = object : androidx.media3.common.VideoCompositorSettings {
-            override fun getOutputSize(inputSizes: MutableList<androidx.media3.common.util.Size>): android.util.Size {
+            override fun getOutputSize(inputSizes: MutableList<androidx.media3.common.util.Size>): androidx.media3.common.util.Size {
                 val baseIndex = visualInputs.indexOfLast { input -> input.videoClip != null && input.trackIndex == 0 }
                 val source = inputSizes.getOrNull(baseIndex) ?: inputSizes.lastOrNull()
-                    ?: android.util.Size(exportHeight * 16 / 9, exportHeight)
+                    ?: androidx.media3.common.util.Size(exportHeight * 16 / 9, exportHeight)
                 val ratio = when (canvasRatio) {
                     "16:9" -> 16f / 9f
                     "9:16" -> 9f / 16f
@@ -1303,7 +1303,7 @@ class MainActivity : ComponentActivity() {
                     "4:3" -> 4f / 3f
                     else -> source.width.toFloat() / source.height.coerceAtLeast(1)
                 }
-                return android.util.Size((exportHeight * ratio).toInt().coerceAtLeast(1), exportHeight)
+                return androidx.media3.common.util.Size((exportHeight * ratio).toInt().coerceAtLeast(1), exportHeight)
             }
 
             override fun getOverlaySettings(inputId: Int, presentationTimeUs: Long): androidx.media3.common.OverlaySettings {
