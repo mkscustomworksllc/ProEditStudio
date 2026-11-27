@@ -275,6 +275,7 @@ class MainActivity : ComponentActivity() {
     private fun setOverlayImage(uri: Uri?) {
         if (uri == null) return
         try { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) { }
+        rememberUndo()
         restoreOverlayImage(uri.toString())
         applySelectedPreviewEffects()
         saveProject()
@@ -394,13 +395,17 @@ class MainActivity : ComponentActivity() {
 
     private fun addSelectedClipAudioTrack() {
         val clip = clipState.getOrNull(selectedClip) ?: return
-        if (!audioTrackUris.contains(clip.uri)) {
-            audioTrackUris.add(clip.uri)
-            audioTrackVolumes.add(1f)
-            audioTrackFadeInMs.add(0L)
-            audioTrackFadeOutMs.add(0L)
+        if (audioTrackUris.contains(clip.uri)) {
+            status = "This clip audio is already on an audio track"
+            return
         }
-        setSelectedMuted(true)
+        rememberUndo()
+        audioTrackUris.add(clip.uri)
+        audioTrackVolumes.add(1f)
+        audioTrackFadeInMs.add(0L)
+        audioTrackFadeOutMs.add(0L)
+        clipState[selectedClip] = clip.copy(muted = true)
+        player?.volume = 0f
         saveProject()
         status = "Clip audio added as a separate editable track"
     }
@@ -791,6 +796,7 @@ class MainActivity : ComponentActivity() {
         voiceoverFile = null
         if (output != null && output.exists() && output.length() > 1_000L) {
             val uri = Uri.fromFile(output).toString()
+            rememberUndo()
             audioTrackUris.add(uri)
             audioTrackVolumes.add(1f)
             audioTrackFadeInMs.add(0L)
@@ -976,6 +982,7 @@ class MainActivity : ComponentActivity() {
             if (uri != null) {
                 try { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) { }
                 if (!audioTrackUris.contains(uri.toString())) {
+                    rememberUndo()
                     audioTrackUris.add(uri.toString())
                     audioTrackVolumes.add(1f)
                     audioTrackFadeInMs.add(0L)
@@ -1221,19 +1228,24 @@ class MainActivity : ComponentActivity() {
                 audioTrackUris.forEachIndexed { index, _ ->
                     Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp)) {
                         Text("♫  Audio track ${index + 1} · ${(audioTrackVolumes.getOrNull(index) ?: 1f).times(100).toInt()}%", color = Color(0xFF5CCB9F), fontSize = 10.sp)
+                        var volumeUndoRecorded by remember(index) { mutableStateOf(false) }
                         Slider(value = audioTrackVolumes.getOrNull(index) ?: 1f, onValueChange = { value ->
+                            if (!volumeUndoRecorded) { rememberUndo(); volumeUndoRecorded = true }
                             if (index in audioTrackVolumes.indices) audioTrackVolumes[index] = value
                             audioPlayers.getOrNull(index)?.volume = value
-                            saveProject()
-                        }, valueRange = 0f..1f, modifier = Modifier.height(22.dp))
+                        }, onValueChangeFinished = { volumeUndoRecorded = false; saveProject() }, valueRange = 0f..1f, modifier = Modifier.height(22.dp))
                         Text("Fade in", color = Color(0xFF8993A1), fontSize = 9.sp)
+                        var fadeInUndoRecorded by remember(index) { mutableStateOf(false) }
                         Slider(value = (audioTrackFadeInMs.getOrNull(index) ?: 0L).toFloat(), onValueChange = { value ->
+                            if (!fadeInUndoRecorded) { rememberUndo(); fadeInUndoRecorded = true }
                             if (index in audioTrackFadeInMs.indices) audioTrackFadeInMs[index] = value.toLong()
-                        }, onValueChangeFinished = { saveProject() }, valueRange = 0f..5_000f, modifier = Modifier.height(20.dp))
+                        }, onValueChangeFinished = { fadeInUndoRecorded = false; saveProject() }, valueRange = 0f..5_000f, modifier = Modifier.height(20.dp))
                         Text("Fade out", color = Color(0xFF8993A1), fontSize = 9.sp)
+                        var fadeOutUndoRecorded by remember(index) { mutableStateOf(false) }
                         Slider(value = (audioTrackFadeOutMs.getOrNull(index) ?: 0L).toFloat(), onValueChange = { value ->
+                            if (!fadeOutUndoRecorded) { rememberUndo(); fadeOutUndoRecorded = true }
                             if (index in audioTrackFadeOutMs.indices) audioTrackFadeOutMs[index] = value.toLong()
-                        }, onValueChangeFinished = { saveProject() }, valueRange = 0f..5_000f, modifier = Modifier.height(20.dp))
+                        }, onValueChangeFinished = { fadeOutUndoRecorded = false; saveProject() }, valueRange = 0f..5_000f, modifier = Modifier.height(20.dp))
                     }
                 }
             }
@@ -1281,36 +1293,39 @@ class MainActivity : ComponentActivity() {
                         ToolAction(if (isRecordingVoiceover) "Stop voiceover" else "Record voiceover", true) {
                             if (isRecordingVoiceover) stopVoiceover() else microphonePermission.launch(android.Manifest.permission.RECORD_AUDIO)
                         }
-                        ToolAction("Remove last", audioTrackUris.isNotEmpty()) { audioTrackUris.removeAt(audioTrackUris.lastIndex); if (audioTrackVolumes.isNotEmpty()) audioTrackVolumes.removeAt(audioTrackVolumes.lastIndex); if (audioTrackFadeInMs.isNotEmpty()) audioTrackFadeInMs.removeAt(audioTrackFadeInMs.lastIndex); if (audioTrackFadeOutMs.isNotEmpty()) audioTrackFadeOutMs.removeAt(audioTrackFadeOutMs.lastIndex); saveProject(); status = "Audio track removed" }
-                        ToolAction("Remove all", audioTrackUris.isNotEmpty()) { audioTrackUris.clear(); audioTrackVolumes.clear(); audioTrackFadeInMs.clear(); audioTrackFadeOutMs.clear(); saveProject(); status = "All audio tracks removed" }
+                        ToolAction("Remove last", audioTrackUris.isNotEmpty()) { rememberUndo(); audioTrackUris.removeAt(audioTrackUris.lastIndex); if (audioTrackVolumes.isNotEmpty()) audioTrackVolumes.removeAt(audioTrackVolumes.lastIndex); if (audioTrackFadeInMs.isNotEmpty()) audioTrackFadeInMs.removeAt(audioTrackFadeInMs.lastIndex); if (audioTrackFadeOutMs.isNotEmpty()) audioTrackFadeOutMs.removeAt(audioTrackFadeOutMs.lastIndex); saveProject(); status = "Audio track removed" }
+                        ToolAction("Remove all", audioTrackUris.isNotEmpty()) { rememberUndo(); audioTrackUris.clear(); audioTrackVolumes.clear(); audioTrackFadeInMs.clear(); audioTrackFadeOutMs.clear(); saveProject(); status = "All audio tracks removed" }
                     }
                     "Text" -> Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 5.dp)) {
-                        OutlinedTextField(value = overlayText, onValueChange = { overlayText = it; saveProject() },
+                        OutlinedTextField(value = overlayText, onValueChange = { if (it != overlayText) rememberUndo(); overlayText = it; saveProject() },
                             modifier = Modifier.fillMaxWidth(), label = { Text("Text overlay") },
                             singleLine = true, shape = RoundedCornerShape(9.dp))
                         Text("Text size · ${overlayTextSizeSp.toInt()} sp", color = Color(0xFFB8C1CC), fontSize = 10.sp)
-                        Slider(value = overlayTextSizeSp, onValueChange = { overlayTextSizeSp = it; saveProject() }, valueRange = 12f..72f)
+                        var draftTextSize by remember(overlayTextSizeSp) { mutableStateOf(overlayTextSizeSp) }
+                        Slider(value = draftTextSize, onValueChange = { draftTextSize = it }, onValueChangeFinished = {
+                            rememberUndo(); overlayTextSizeSp = draftTextSize; saveProject()
+                        }, valueRange = 12f..72f)
                         Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                             listOf("White" to android.graphics.Color.WHITE, "Yellow" to android.graphics.Color.YELLOW,
                                 "Red" to android.graphics.Color.RED, "Cyan" to android.graphics.Color.CYAN).forEach { (name, color) ->
-                                ToolAction(name, true) { overlayTextColor = color; saveProject() }
+                                ToolAction(name, true) { rememberUndo(); overlayTextColor = color; saveProject() }
                             }
                         }
                     }
                     "Overlay" -> Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
                         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                             ToolAction("＋ Add image", true) { overlayPicker.launch(arrayOf("image/*")) }
-                            ToolAction("Remove image", overlayImageUri != null) { restoreOverlayImage(null); applySelectedPreviewEffects(); saveProject(); status = "Image overlay removed" }
+                            ToolAction("Remove image", overlayImageUri != null) { rememberUndo(); restoreOverlayImage(null); applySelectedPreviewEffects(); saveProject(); status = "Image overlay removed" }
                         }
                         var draftOverlayScale by remember(overlayImageUri, overlayScale) { mutableStateOf(overlayScale) }
                         var draftOverlayAlpha by remember(overlayImageUri, overlayAlpha) { mutableStateOf(overlayAlpha) }
                         Text("Overlay size · ${(draftOverlayScale * 100).toInt()}%", color = Color(0xFFB8C1CC), fontSize = 10.sp)
                         Slider(value = draftOverlayScale, onValueChange = { draftOverlayScale = it }, onValueChangeFinished = {
-                            overlayScale = draftOverlayScale; applySelectedPreviewEffects(); saveProject()
+                            rememberUndo(); overlayScale = draftOverlayScale; applySelectedPreviewEffects(); saveProject()
                         }, valueRange = 0.1f..0.8f, enabled = overlayImageUri != null)
                         Text("Overlay opacity · ${(draftOverlayAlpha * 100).toInt()}%", color = Color(0xFFB8C1CC), fontSize = 10.sp)
                         Slider(value = draftOverlayAlpha, onValueChange = { draftOverlayAlpha = it }, onValueChangeFinished = {
-                            overlayAlpha = draftOverlayAlpha; applySelectedPreviewEffects(); saveProject()
+                            rememberUndo(); overlayAlpha = draftOverlayAlpha; applySelectedPreviewEffects(); saveProject()
                         }, valueRange = 0.1f..1f, enabled = overlayImageUri != null)
                     }
                     "Speed" -> Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
