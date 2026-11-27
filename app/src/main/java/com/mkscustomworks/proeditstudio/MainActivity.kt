@@ -663,7 +663,6 @@ class MainActivity : ComponentActivity() {
             val speedPoints = if (existing?.speedPoints?.firstOrNull()?.multiplier == clip.speed) {
                 existing.speedPoints
             } else listOf(SpeedPoint(0L, clip.speed.coerceIn(0.1f, 8f)))
-            }
             val model = VideoClip(
                 id = existing?.id ?: clip.id.toString(),
                 sourceUri = clip.uri, sourceDurationMs = clip.durationMs,
