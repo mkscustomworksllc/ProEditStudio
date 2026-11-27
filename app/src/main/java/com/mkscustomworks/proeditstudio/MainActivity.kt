@@ -110,7 +110,7 @@ class MainActivity : ComponentActivity() {
     private var exportProgress by mutableStateOf(0f)
     private var overlayText by mutableStateOf("")
     private var canvasRatio by mutableStateOf("Original")
-    private var audioTrackUri by mutableStateOf<String?>(null)
+    private val audioTrackUris = mutableStateListOf<String>()
     private var player: ExoPlayer? = null
     private var activeTransformer: Transformer? = null
     private var activeExportFile: File? = null
@@ -317,14 +317,27 @@ class MainActivity : ComponentActivity() {
         }
         getSharedPreferences("proeditstudio_project", MODE_PRIVATE).edit()
             .putString("clips", json.toString())
-            .putString("audio_uri", audioTrackUri)
+            .putString("audio_uris", JSONArray(audioTrackUris).toString())
+            .putString("audio_uri", audioTrackUris.firstOrNull())
             .putString("canvas_ratio", canvasRatio)
             .apply()
     }
 
     private fun restoreProject() {
         val preferences = getSharedPreferences("proeditstudio_project", MODE_PRIVATE)
-        audioTrackUri = preferences.getString("audio_uri", null)
+        audioTrackUris.clear()
+        val savedAudio = preferences.getString("audio_uris", null)
+        if (savedAudio != null) {
+            try {
+                val saved = JSONArray(savedAudio)
+                for (i in 0 until saved.length()) {
+                    val uri = saved.optString(i)
+                    if (uri.isNotBlank() && !audioTrackUris.contains(uri)) audioTrackUris.add(uri)
+                }
+            } catch (_: Exception) { }
+        } else {
+            preferences.getString("audio_uri", null)?.let { audioTrackUris.add(it) }
+        }
         canvasRatio = preferences.getString("canvas_ratio", "Original") ?: "Original"
         val raw = preferences.getString("clips", null) ?: return
         try {
@@ -395,13 +408,12 @@ class MainActivity : ComponentActivity() {
         }
         val videoSequence = EditedMediaItemSequence.withAudioAndVideoFrom(edited)
         val sequences = mutableListOf(videoSequence)
-        audioTrackUri?.let { trackUri ->
+        audioTrackUris.forEach { trackUri ->
             val audioItem = EditedMediaItem.Builder(MediaItem.fromUri(Uri.parse(trackUri)))
                 .setRemoveVideo(true)
                 .build()
-            // A background music sequence must continue until the video sequence ends.
-            // Without looping, short music files can make the composition terminate early
-            // or produce an invalid duration when the edited video is longer.
+            // Each local audio asset is a separate parallel composition sequence, so
+            // multiple music/ambience/voice tracks are mixed together rather than concatenated.
             sequences.add(
                 EditedMediaItemSequence.withAudioFrom(listOf(audioItem))
                     .buildUpon()
@@ -497,9 +509,9 @@ class MainActivity : ComponentActivity() {
         val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             if (uri != null) {
                 try { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) { }
-                audioTrackUri = uri.toString()
+                if (!audioTrackUris.contains(uri.toString())) audioTrackUris.add(uri.toString())
                 saveProject()
-                status = "Local audio added"
+                status = "${audioTrackUris.size} local audio track(s) added"
             }
         }
         val exo = remember { ExoPlayer.Builder(context).build().also { player = it } }
@@ -587,6 +599,17 @@ class MainActivity : ComponentActivity() {
                             setShutterBackgroundColor(android.graphics.Color.BLACK)
                         }
                     }, update = { it.player = exo }, modifier = Modifier.fillMaxSize())
+                    if (overlayText.isNotBlank()) {
+                        Text(
+                            text = overlayText,
+                            color = Color.White,
+                            fontSize = 28.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.align(Alignment.Center)
+                                .background(Color(0x55000000), RoundedCornerShape(5.dp))
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
+                    }
                 }
             }
 
@@ -649,9 +672,9 @@ class MainActivity : ComponentActivity() {
                             contentAlignment = Alignment.Center) { Text("+", color = Color(0xFF21D4A2), fontSize = 26.sp) }
                     }
                 }
-                if (audioTrackUri != null) {
-                    Text("♫  Local audio track", color = Color(0xFF5CCB9F), fontSize = 10.sp,
-                        modifier = Modifier.padding(start = 12.dp, top = 5.dp))
+                audioTrackUris.forEachIndexed { index, _ ->
+                    Text("♫  Audio track ${index + 1}", color = Color(0xFF5CCB9F), fontSize = 10.sp,
+                        modifier = Modifier.padding(start = 12.dp, top = 3.dp))
                 }
             }
 
@@ -693,7 +716,8 @@ class MainActivity : ComponentActivity() {
                     "Audio" -> Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(8.dp),
                         horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                         ToolAction("＋ Add audio", true) { audioPicker.launch(arrayOf("audio/*")) }
-                        ToolAction("Remove audio", audioTrackUri != null) { audioTrackUri = null; saveProject(); status = "Audio removed" }
+                        ToolAction("Remove last", audioTrackUris.isNotEmpty()) { audioTrackUris.removeAt(audioTrackUris.lastIndex); saveProject(); status = "Audio track removed" }
+                        ToolAction("Remove all", audioTrackUris.isNotEmpty()) { audioTrackUris.clear(); saveProject(); status = "All audio tracks removed" }
                     }
                     "Text" -> OutlinedTextField(value = overlayText, onValueChange = { overlayText = it },
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp), label = { Text("Text overlay (included in export)") },
