@@ -201,4 +201,57 @@ class TimelineEngineTest {
         assertTrue(reversed.videoTracks.flatten().single().reverse)
         assertFalse(project.videoTracks.flatten().single().reverse)
     }
+
+    @Test fun renderPlannerFindsIndependentlyTimedLayersAcrossTracks() {
+        val baseVideo = VideoClip(sourceUri = "content://video/base", sourceDurationMs = 8_000L)
+        val pip = VideoClip(sourceUri = "content://video/pip", sourceDurationMs = 3_000L, timelineStartMs = 2_000L)
+        val audio = AudioClip(sourceUri = "content://audio/music", sourceDurationMs = 5_000L,
+            timelineStartMs = 3_000L, fadeInMs = 1_000L)
+        val title = TextLayer(text = "Title", timelineStartMs = 2_500L, durationMs = 1_000L)
+        val logo = OverlayLayer(sourceUri = "content://image/logo", timelineStartMs = 3_000L, durationMs = 2_000L)
+        val project = EditorProject(
+            videoTracks = listOf(listOf(baseVideo), listOf(pip)),
+            audioTracks = listOf(listOf(audio)), textLayers = listOf(title), overlayLayers = listOf(logo)
+        )
+        val frame = TimelineRenderPlanner.at(project, 3_500L)
+        assertEquals(2, frame.video.size)
+        assertEquals(1, frame.audio.size)
+        assertEquals(1, frame.text.size)
+        assertEquals(1, frame.overlays.size)
+        assertEquals(0.5f, frame.audio.single().gain, 0.001f)
+    }
+
+    @Test fun renderPlannerInterpolatesVideoAndAudioKeyframes() {
+        val video = VideoClip(sourceUri = "content://video/keyframed", sourceDurationMs = 4_000L,
+            opacityKeyframes = listOf(Keyframe(0L, 0f), Keyframe(2_000L, 1f)))
+        val audio = AudioClip(sourceUri = "content://audio/keyframed", sourceDurationMs = 4_000L,
+            volumeKeyframes = listOf(Keyframe(0L, 0.2f), Keyframe(2_000L, 1f)))
+        val project = EditorProject(videoTracks = listOf(listOf(video)), audioTracks = listOf(listOf(audio)))
+        val frame = TimelineRenderPlanner.at(project, 1_000L)
+        assertEquals(0.5f, frame.video.single().opacity, 0.001f)
+        assertEquals(0.6f, frame.audio.single().gain, 0.001f)
+    }
+
+    @Test fun renderPlannerExcludesLayersOutsideTheirTimeWindow() {
+        val title = TextLayer(text = "Short title", timelineStartMs = 2_000L, durationMs = 500L)
+        val image = OverlayLayer(sourceUri = "content://image/short", timelineStartMs = 1_000L, durationMs = 500L)
+        val project = EditorProject(textLayers = listOf(title), overlayLayers = listOf(image))
+        val frame = TimelineRenderPlanner.at(project, 2_600L)
+        assertTrue(frame.text.isEmpty())
+        assertTrue(frame.overlays.isEmpty())
+    }
+
+    @Test fun dissolveTransitionCreatesAndRemovesRealOverlap() {
+        val first = VideoClip(sourceUri = "content://video/first", sourceDurationMs = 5_000L)
+        val second = VideoClip(sourceUri = "content://video/second", sourceDurationMs = 4_000L, timelineStartMs = 5_000L)
+        val base = EditorProject(videoTracks = listOf(listOf(first, second)))
+        val transitioned = TimelineEngine.setTransition(base, first.id, TransitionKind.DISSOLVE, 1_000L)
+        assertEquals(4_000L, transitioned.videoTracks.single().first { it.id == second.id }.timelineStartMs)
+        val frame = TimelineRenderPlanner.at(transitioned, 4_500L)
+        assertEquals(2, frame.video.size)
+        assertEquals(0.5f, frame.video.first { it.clip.id == first.id }.opacity, 0.001f)
+        assertEquals(0.5f, frame.video.first { it.clip.id == second.id }.opacity, 0.001f)
+        val restored = TimelineEngine.setTransition(transitioned, first.id, TransitionKind.NONE, 0L)
+        assertEquals(5_000L, restored.videoTracks.single().first { it.id == second.id }.timelineStartMs)
+    }
 }
