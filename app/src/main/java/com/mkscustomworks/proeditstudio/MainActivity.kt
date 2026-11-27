@@ -134,6 +134,13 @@ private data class EditorSnapshot(
     val exportFps: Int
 )
 
+private data class CompositionVisualInput(
+    val videoClip: VideoClip? = null,
+    val overlayLayer: OverlayLayer? = null,
+    val textLayer: TextLayer? = null,
+    val trackIndex: Int = 0
+)
+
 class MainActivity : ComponentActivity() {
     private val clipState = mutableStateListOf<EditClip>()
     private val undoStates = ArrayDeque<EditorSnapshot>()
@@ -1081,97 +1088,256 @@ class MainActivity : ComponentActivity() {
         )
     }
 
+    private fun createTextOverlayFile(layer: TextLayer): File {
+        val width = 1920
+        val height = 1080
+        val bitmap = android.graphics.Bitmap.createBitmap(width, height, android.graphics.Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(bitmap)
+        val textPaint = android.text.TextPaint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = layer.colorArgb
+            textSize = (layer.fontSizeSp * resources.displayMetrics.scaledDensity).coerceIn(12f, 180f)
+            typeface = android.graphics.Typeface.create(layer.fontFamily, android.graphics.Typeface.BOLD)
+        }
+        val maxTextWidth = (width * 0.88f).toInt()
+        val layout = android.text.StaticLayout.Builder.obtain(
+            layer.text, 0, layer.text.length, textPaint, maxTextWidth
+        ).setAlignment(android.text.Layout.Alignment.ALIGN_CENTER).setIncludePad(false).build()
+        canvas.save()
+        canvas.translate((width - maxTextWidth) / 2f, (height - layout.height) / 2f)
+        if (layer.backgroundArgb != null) {
+            val background = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                color = layer.backgroundArgb
+            }
+            canvas.drawRoundRect(0f, 0f, maxTextWidth.toFloat(), layout.height.toFloat(), 14f, 14f, background)
+        }
+        layout.draw(canvas)
+        canvas.restore()
+        val file = File(cacheDir, "text_layer_${layer.id.hashCode()}.png")
+        file.outputStream().use { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+        bitmap.recycle()
+        return file
+    }
+
+    private fun buildProjectComposition(): Composition {
+        val project = buildProjectModel()
+        editorProject = project
+        val sequences = mutableListOf<EditedMediaItemSequence>()
+        val visualInputs = mutableListOf<CompositionVisualInput>()
+
+        fun addVisual(input: CompositionVisualInput, item: EditedMediaItem, startMs: Long) {
+            val builder = EditedMediaItemSequence.Builder(setOf(C.TRACK_TYPE_VIDEO))
+            if (startMs > 0L) builder.addGap(startMs * 1_000L)
+            builder.addItem(item)
+            sequences.add(builder.build())
+            visualInputs.add(input)
+        }
+
+        // Foreground assets are inserted first because Media3's default compositor draws
+        // earlier registered inputs above later inputs.
+        project.overlayLayers.forEach { layer ->
+            val mediaItem = MediaItem.Builder().setUri(Uri.parse(layer.sourceUri))
+                .setImageDurationMs(layer.durationMs.coerceAtLeast(1L)).build()
+            addVisual(
+                CompositionVisualInput(overlayLayer = layer),
+                EditedMediaItem.Builder(mediaItem).setRemoveAudio(true).build(),
+                layer.timelineStartMs
+            )
+        }
+        project.textLayers.forEach { layer ->
+            val textFile = createTextOverlayFile(layer)
+            val mediaItem = MediaItem.Builder().setUri(Uri.fromFile(textFile))
+                .setImageDurationMs(layer.durationMs.coerceAtLeast(1L)).build()
+            addVisual(
+                CompositionVisualInput(textLayer = layer),
+                EditedMediaItem.Builder(mediaItem).setRemoveAudio(true).build(),
+                layer.timelineStartMs
+            )
+        }
+
+        val imageUris = clipState.filter { it.isImage }.map { it.uri }.toSet()
+        project.videoTracks.indices.reversed().forEach { trackIndex ->
+            project.videoTracks[trackIndex].sortedBy { it.timelineStartMs }.forEach { clip ->
+                val mediaBuilder = MediaItem.Builder().setUri(Uri.parse(clip.sourceUri))
+                if (clip.sourceUri in imageUris) {
+                    mediaBuilder.setImageDurationMs(clip.timelineLengthMs.coerceAtLeast(250L))
+                } else {
+                    mediaBuilder.setClippingConfiguration(
+                        MediaItem.ClippingConfiguration.Builder()
+                            .setStartPositionMs(clip.sourceInMs)
+                            .setEndPositionMs(clip.sourceOutMs)
+                            .build()
+                    )
+                }
+                val legacy = clipState.firstOrNull {
+                    it.id == (clip.id.toLongOrNull() ?: clip.id.hashCode().toLong())
+                }
+                val effects = mutableListOf<androidx.media3.common.Effect>()
+                legacy?.let { old ->
+                    if (old.cropInset > 0f) {
+                        val inset = old.cropInset.coerceIn(0f, 0.4f)
+                        effects.add(androidx.media3.effect.Crop(-1f + inset, 1f - inset, -1f + inset, 1f - inset))
+                    }
+                    if (old.brightness != 0f) effects.add(androidx.media3.effect.Brightness(old.brightness.coerceIn(-1f, 1f)))
+                    if (old.contrast != 0f) effects.add(androidx.media3.effect.Contrast(old.contrast.coerceIn(-1f, 1f)))
+                    when (old.filterPreset) {
+                        "B&W" -> effects.add(androidx.media3.effect.RgbFilter.createGrayscaleFilter())
+                        "Invert" -> effects.add(androidx.media3.effect.RgbFilter.createInvertedFilter())
+                    }
+                }
+                effects.add(androidx.media3.effect.Presentation.createForHeight(exportHeight))
+                val ratio = when (canvasRatio) {
+                    "16:9" -> 16f / 9f
+                    "9:16" -> 9f / 16f
+                    "1:1" -> 1f
+                    "4:5" -> 4f / 5f
+                    "4:3" -> 4f / 3f
+                    else -> 0f
+                }
+                if (ratio > 0f) effects.add(androidx.media3.effect.Presentation.createForAspectRatio(
+                    ratio, androidx.media3.effect.Presentation.LAYOUT_SCALE_TO_FIT_WITH_CROP
+                ))
+                val speedProvider = object : SpeedProvider {
+                    override fun getSpeed(presentationTimeUs: Long): Float {
+                        val localMs = presentationTimeUs / 1_000L
+                        return clip.speedPoints.lastOrNull { it.timeMs <= localMs }?.multiplier
+                            ?.coerceIn(0.1f, 8f)
+                            ?: clip.speedPoints.firstOrNull()?.multiplier ?: 1f
+                    }
+                    override fun getNextSpeedChangeTimeUs(timeUs: Long): Long =
+                        clip.speedPoints.firstOrNull { it.timeMs * 1_000L > timeUs }?.timeMs?.times(1_000L) ?: C.TIME_UNSET
+                }
+                val edited = EditedMediaItem.Builder(mediaBuilder.build())
+                    .setRemoveAudio(true)
+                    .setSpeed(speedProvider)
+                    .setEffects(androidx.media3.transformer.Effects(emptyList(), effects))
+                    .build()
+                addVisual(CompositionVisualInput(videoClip = clip, trackIndex = trackIndex), edited, clip.timelineStartMs)
+            }
+        }
+
+        // Original clip audio remains independently mixed and follows its source clip's timeline.
+        project.videoTracks.flatten().forEach { clip ->
+            if (!clip.muted && clip.volume > 0f && clip.sourceUri !in imageUris && hasAudioTrack(clip.sourceUri)) {
+                val source = MediaItem.Builder().setUri(Uri.parse(clip.sourceUri))
+                    .setClippingConfiguration(MediaItem.ClippingConfiguration.Builder()
+                        .setStartPositionMs(clip.sourceInMs).setEndPositionMs(clip.sourceOutMs).build()).build()
+                val speed = clip.speedPoints.firstOrNull()?.multiplier ?: 1f
+                val audioItem = EditedMediaItem.Builder(source).setRemoveVideo(true)
+                    .setSpeed(object : SpeedProvider {
+                        override fun getSpeed(presentationTimeUs: Long) = speed
+                        override fun getNextSpeedChangeTimeUs(timeUs: Long) = C.TIME_UNSET
+                    })
+                    .setEffects(androidx.media3.transformer.Effects(createAudioProcessors(clip.volume), emptyList()))
+                    .build()
+                val builder = EditedMediaItemSequence.Builder(setOf(C.TRACK_TYPE_AUDIO))
+                if (clip.timelineStartMs > 0L) builder.addGap(clip.timelineStartMs * 1_000L)
+                builder.addItem(audioItem)
+                sequences.add(builder.build())
+            }
+        }
+
+        project.audioTracks.flatten().forEachIndexed { index, clip ->
+            if (clip.muted || clip.volume <= 0f || clip.sourceLengthMs <= 0L) return@forEachIndexed
+            val source = MediaItem.Builder().setUri(Uri.parse(clip.sourceUri))
+                .setClippingConfiguration(MediaItem.ClippingConfiguration.Builder()
+                    .setStartPositionMs(clip.sourceInMs).setEndPositionMs(clip.sourceOutMs).build()).build()
+            val audioItem = EditedMediaItem.Builder(source).setRemoveVideo(true)
+                .setEffects(androidx.media3.transformer.Effects(
+                    createAudioProcessors(clip.volume, clip.fadeInMs, clip.fadeOutMs, clip.sourceLengthMs),
+                    emptyList()
+                )).build()
+            val builder = EditedMediaItemSequence.Builder(setOf(C.TRACK_TYPE_AUDIO))
+            if (clip.timelineStartMs > 0L) builder.addGap(clip.timelineStartMs * 1_000L)
+            builder.addItem(audioItem)
+            val looping = audioTrackLooping.getOrNull(index) == true
+            sequences.add(builder.build().buildUpon().setIsLooping(looping).build())
+        }
+
+        val compositorSettings = object : androidx.media3.common.VideoCompositorSettings {
+            override fun getOutputSize(inputSizes: MutableList<android.util.Size>): android.util.Size {
+                val baseIndex = visualInputs.indexOfLast { it.videoClip?.let { clip -> it.trackIndex == 0 } == true }
+                val source = inputSizes.getOrNull(baseIndex) ?: inputSizes.lastOrNull()
+                    ?: android.util.Size(exportHeight * 16 / 9, exportHeight)
+                val ratio = when (canvasRatio) {
+                    "16:9" -> 16f / 9f
+                    "9:16" -> 9f / 16f
+                    "1:1" -> 1f
+                    "4:5" -> 4f / 5f
+                    "4:3" -> 4f / 3f
+                    else -> source.width.toFloat() / source.height.coerceAtLeast(1)
+                }
+                return android.util.Size((exportHeight * ratio).toInt().coerceAtLeast(1), exportHeight)
+            }
+
+            override fun getOverlaySettings(inputId: Int, presentationTimeUs: Long): androidx.media3.common.OverlaySettings {
+                val input = visualInputs.getOrNull(inputId)
+                    ?: return androidx.media3.effect.StaticOverlaySettings.Builder().build()
+                val timeMs = presentationTimeUs / 1_000L
+                var transform = Transform2D()
+                var opacity = 1f
+                when {
+                    input.videoClip != null -> {
+                        val clip = input.videoClip
+                        val frame = TimelineRenderPlanner.at(project, timeMs)
+                        opacity = frame.video.firstOrNull { it.clip.id == clip.id }?.opacity ?: 0f
+                        val local = (timeMs - clip.timelineStartMs).coerceAtLeast(0L)
+                        transform = clip.transform.copy(
+                            x = TimelineRenderPlanner.evaluate(clip.positionXKeyframes, local, clip.transform.x),
+                            y = TimelineRenderPlanner.evaluate(clip.positionYKeyframes, local, clip.transform.y),
+                            scaleX = TimelineRenderPlanner.evaluate(clip.scaleKeyframes, local, clip.transform.scaleX),
+                            scaleY = TimelineRenderPlanner.evaluate(clip.scaleKeyframes, local, clip.transform.scaleY),
+                            rotationDegrees = TimelineRenderPlanner.evaluate(clip.rotationKeyframes, local, clip.transform.rotationDegrees)
+                        )
+                        if (input.trackIndex > 0 && clip.transform == Transform2D()) {
+                            transform = transform.copy(x = 0.62f, y = -0.62f, scaleX = 0.34f, scaleY = 0.34f)
+                        }
+                    }
+                    input.overlayLayer != null -> {
+                        val layer = input.overlayLayer
+                        val frame = TimelineRenderPlanner.at(project, timeMs)
+                        opacity = frame.overlays.firstOrNull { it.layer.id == layer.id }?.opacity ?: 0f
+                        transform = layer.transform
+                        if (transform.x == 0f && transform.y == 0f) transform = transform.copy(x = 0.68f, y = -0.68f)
+                    }
+                    input.textLayer != null -> {
+                        val layer = input.textLayer
+                        val frame = TimelineRenderPlanner.at(project, timeMs)
+                        opacity = frame.text.firstOrNull { it.layer.id == layer.id }?.opacity ?: 0f
+                        transform = layer.transform
+                    }
+                }
+                return androidx.media3.effect.StaticOverlaySettings.Builder()
+                    .setScale(transform.scaleX.coerceIn(0.01f, 10f), transform.scaleY.coerceIn(0.01f, 10f))
+                    .setRotationDegrees(transform.rotationDegrees)
+                    .setAlphaScale(opacity.coerceIn(0f, 1f))
+                    .setOverlayFrameAnchor(0f, 0f)
+                    .setBackgroundFrameAnchor(transform.x.coerceIn(-1f, 1f), transform.y.coerceIn(-1f, 1f))
+                    .build()
+            }
+        }
+        return Composition.Builder(sequences).setVideoCompositorSettings(compositorSettings).build()
+    }
+
     private fun exportProject() {
         if (clipState.isEmpty() || exporting) return
         editorProject = buildProjectModel()
-        val renderClips = renderClipsFromProject()
+        val project = editorProject
+        if (project.videoTracks.flatten().isEmpty()) {
+            status = "Add a video clip before exporting"
+            return
+        }
         val outputDirectory = getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: cacheDir
         if (!outputDirectory.exists() && !outputDirectory.mkdirs()) {
             status = "Export failed: cannot create output folder"
             return
         }
         val output = File(outputDirectory, "ProEditStudio_${System.currentTimeMillis()}.mp4")
-        val edited = renderClips.map { clip ->
-            val itemBuilder = MediaItem.Builder().setUri(Uri.parse(clip.uri))
-            if (clip.isImage) itemBuilder.setImageDurationMs((clip.outMs - clip.inMs).coerceAtLeast(250L))
-            else itemBuilder.setClippingConfiguration(MediaItem.ClippingConfiguration.Builder().setStartPositionMs(clip.inMs).setEndPositionMs(clip.outMs).build())
-            val item = itemBuilder.build()
-            val builder = EditedMediaItem.Builder(item).setRemoveAudio(clip.muted).setSpeed(object : SpeedProvider {
-                override fun getSpeed(presentationTimeUs: Long): Float = clip.speed
-                override fun getNextSpeedChangeTimeUs(timeUs: Long): Long = C.TIME_UNSET
-            })
-            val videoEffects = videoEffectsFor(clip).toMutableList()
-            // Normalize large source videos before encoding. Qualcomm mobile encoders commonly
-            // reject 8K HEVC configurations; a 1080-line output keeps exports broadly compatible.
-            videoEffects.add(androidx.media3.effect.Presentation.createForHeight(exportHeight))
-            val ratio = when (canvasRatio) {
-                "16:9" -> 16f / 9f
-                "9:16" -> 9f / 16f
-                "1:1" -> 1f
-                "4:5" -> 4f / 5f
-                "4:3" -> 4f / 3f
-                else -> 0f
-            }
-            if (ratio > 0f) videoEffects.add(androidx.media3.effect.Presentation.createForAspectRatio(
-                ratio, androidx.media3.effect.Presentation.LAYOUT_SCALE_TO_FIT_WITH_CROP
-            ))
-            if (overlayText.isNotBlank()) {
-                val styled = android.text.SpannableString(overlayText)
-                styled.setSpan(android.text.style.ForegroundColorSpan(overlayTextColor), 0, styled.length, android.text.SpannableString.SPAN_EXCLUSIVE_EXCLUSIVE)
-                styled.setSpan(android.text.style.AbsoluteSizeSpan((overlayTextSizeSp * resources.displayMetrics.scaledDensity).toInt().coerceAtLeast(1)), 0, styled.length, android.text.SpannableString.SPAN_EXCLUSIVE_EXCLUSIVE)
-                val overlay = androidx.media3.effect.TextOverlay.createStaticTextOverlay(styled)
-                videoEffects.add(androidx.media3.effect.OverlayEffect(listOf(overlay)))
-            }
-            builder.setFrameRate(exportFps)
-            builder.setEffects(androidx.media3.transformer.Effects(emptyList(), videoEffects))
-            builder.build()
+        val composition = try {
+            buildProjectComposition()
+        } catch (error: Exception) {
+            status = "Could not prepare multi-track composition: ${error.message ?: error.javaClass.simpleName}"
+            return
         }
-        val videoSequence = EditedMediaItemSequence.withVideoFrom(edited)
-        val sequences = mutableListOf(videoSequence)
-        renderClips.forEachIndexed { clipIndex, clip ->
-            if (!clip.isImage && !clip.muted && hasAudioTrack(clip.uri)) {
-                val sourceItem = MediaItem.Builder()
-                    .setUri(Uri.parse(clip.uri))
-                    .setClippingConfiguration(MediaItem.ClippingConfiguration.Builder()
-                        .setStartPositionMs(clip.inMs)
-                        .setEndPositionMs(clip.outMs)
-                        .build())
-                    .build()
-                val audioItem = EditedMediaItem.Builder(sourceItem)
-                    .setRemoveVideo(true)
-                    .setSpeed(object : SpeedProvider {
-                        override fun getSpeed(presentationTimeUs: Long): Float = clip.speed
-                        override fun getNextSpeedChangeTimeUs(timeUs: Long): Long = C.TIME_UNSET
-                    })
-                    .setEffects(androidx.media3.transformer.Effects(createAudioProcessors(clip.volume), emptyList()))
-                    .build()
-                val timelineStartMs = renderClips.take(clipIndex).sumOf { it.lengthMs }
-                val sequenceBuilder = EditedMediaItemSequence.Builder(setOf(C.TRACK_TYPE_AUDIO))
-                if (timelineStartMs > 0L) sequenceBuilder.addGap(timelineStartMs * 1_000L)
-                sequenceBuilder.addItem(audioItem)
-                sequences.add(sequenceBuilder.build())
-            }
-        }
-        audioTrackUris.forEachIndexed { trackIndex, trackUri ->
-            val gain = audioTrackVolumes.getOrNull(trackIndex) ?: 1f
-            val fadeInMs = audioTrackFadeInMs.getOrNull(trackIndex) ?: 0L
-            val fadeOutMs = audioTrackFadeOutMs.getOrNull(trackIndex) ?: 0L
-            val sourceDurationMs = durationOf(Uri.parse(trackUri))
-            val audioProcessors = createAudioProcessors(gain, fadeInMs, fadeOutMs, sourceDurationMs)
-            val audioItem = EditedMediaItem.Builder(MediaItem.fromUri(Uri.parse(trackUri)))
-                .setRemoveVideo(true)
-                .setEffects(androidx.media3.transformer.Effects(audioProcessors, emptyList()))
-                .build()
-            // Each local audio asset is a separate parallel composition sequence, so
-            // multiple music/ambience/voice tracks are mixed together rather than concatenated.
-            sequences.add(
-                EditedMediaItemSequence.withAudioFrom(listOf(audioItem))
-                    .buildUpon()
-                    .setIsLooping(audioTrackLooping.getOrNull(trackIndex) == true)
-                    .build()
-            )
-        }
-        val composition = Composition.Builder(sequences).build()
         exporting = true
         status = "Preparing export…"
         exportProgress = 0f
@@ -1241,7 +1407,7 @@ class MainActivity : ComponentActivity() {
         activeExportFile = output
         try {
             transformer.start(composition, output.absolutePath)
-            status = "Exporting ${clipState.size} clips…"
+            status = "Exporting multi-track project…"
         } catch (e: Exception) {
             exporting = false
             activeTransformer = null
