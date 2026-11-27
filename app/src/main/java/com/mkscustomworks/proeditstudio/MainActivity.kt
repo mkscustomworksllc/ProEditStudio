@@ -111,10 +111,27 @@ private data class EditClip(
     val lengthMs: Long get() = ((outMs - inMs).coerceAtLeast(0L) / speed.coerceIn(0.25f, 4f)).toLong()
 }
 
+private data class EditorSnapshot(
+    val clips: List<EditClip>,
+    val audioUris: List<String>,
+    val audioVolumes: List<Float>,
+    val audioFadeInMs: List<Long>,
+    val audioFadeOutMs: List<Long>,
+    val overlayText: String,
+    val overlayImageUri: String?,
+    val overlayScale: Float,
+    val overlayAlpha: Float,
+    val overlayTextSizeSp: Float,
+    val overlayTextColor: Int,
+    val canvasRatio: String,
+    val exportHeight: Int,
+    val exportFps: Int
+)
+
 class MainActivity : ComponentActivity() {
     private val clipState = mutableStateListOf<EditClip>()
-    private val undoStates = ArrayDeque<List<EditClip>>()
-    private val redoStates = ArrayDeque<List<EditClip>>()
+    private val undoStates = ArrayDeque<EditorSnapshot>()
+    private val redoStates = ArrayDeque<EditorSnapshot>()
     private var selectedClip by mutableIntStateOf(0)
     private var status by mutableStateOf("Import videos to start a project")
     private var projectId by mutableStateOf(java.util.UUID.randomUUID().toString())
@@ -182,8 +199,50 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun captureEditorSnapshot() = EditorSnapshot(
+        clips = clipState.toList(),
+        audioUris = audioTrackUris.toList(),
+        audioVolumes = audioTrackVolumes.toList(),
+        audioFadeInMs = audioTrackFadeInMs.toList(),
+        audioFadeOutMs = audioTrackFadeOutMs.toList(),
+        overlayText = overlayText,
+        overlayImageUri = overlayImageUri,
+        overlayScale = overlayScale,
+        overlayAlpha = overlayAlpha,
+        overlayTextSizeSp = overlayTextSizeSp,
+        overlayTextColor = overlayTextColor,
+        canvasRatio = canvasRatio,
+        exportHeight = exportHeight,
+        exportFps = exportFps
+    )
+
+    private fun applyEditorSnapshot(snapshot: EditorSnapshot) {
+        clipState.clear()
+        clipState.addAll(snapshot.clips)
+        audioTrackUris.clear()
+        audioTrackUris.addAll(snapshot.audioUris)
+        audioTrackVolumes.clear()
+        audioTrackVolumes.addAll(snapshot.audioVolumes)
+        audioTrackFadeInMs.clear()
+        audioTrackFadeInMs.addAll(snapshot.audioFadeInMs)
+        audioTrackFadeOutMs.clear()
+        audioTrackFadeOutMs.addAll(snapshot.audioFadeOutMs)
+        overlayText = snapshot.overlayText
+        restoreOverlayImage(snapshot.overlayImageUri)
+        overlayScale = snapshot.overlayScale
+        overlayAlpha = snapshot.overlayAlpha
+        overlayTextSizeSp = snapshot.overlayTextSizeSp
+        overlayTextColor = snapshot.overlayTextColor
+        canvasRatio = snapshot.canvasRatio
+        exportHeight = snapshot.exportHeight
+        exportFps = snapshot.exportFps
+        selectedClip = selectedClip.coerceIn(0, (clipState.size - 1).coerceAtLeast(0))
+        rebuildPlaylist(selectedClip, 0L)
+        saveProject()
+    }
+
     private fun rememberUndo() {
-        undoStates.addLast(clipState.toList())
+        undoStates.addLast(captureEditorSnapshot())
         while (undoStates.size > 80) undoStates.removeFirst()
         redoStates.clear()
     }
@@ -434,25 +493,17 @@ class MainActivity : ComponentActivity() {
 
     private fun undo() {
         if (undoStates.isEmpty()) return
-        redoStates.addLast(clipState.toList())
+        redoStates.addLast(captureEditorSnapshot())
         val prior = undoStates.removeLast()
-        clipState.clear()
-        clipState.addAll(prior)
-        selectedClip = selectedClip.coerceIn(0, (clipState.size - 1).coerceAtLeast(0))
-        rebuildPlaylist()
-        saveProject()
+        applyEditorSnapshot(prior)
         status = "Undo"
     }
 
     private fun redo() {
         if (redoStates.isEmpty()) return
-        undoStates.addLast(clipState.toList())
+        undoStates.addLast(captureEditorSnapshot())
         val next = redoStates.removeLast()
-        clipState.clear()
-        clipState.addAll(next)
-        selectedClip = selectedClip.coerceIn(0, (clipState.size - 1).coerceAtLeast(0))
-        rebuildPlaylist()
-        saveProject()
+        applyEditorSnapshot(next)
         status = "Redo"
     }
 
