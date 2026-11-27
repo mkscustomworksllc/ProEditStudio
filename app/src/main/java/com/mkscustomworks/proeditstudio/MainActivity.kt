@@ -17,6 +17,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -65,6 +66,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.consume
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -335,17 +338,18 @@ class MainActivity : ComponentActivity() {
         status = "Clip duplicated"
     }
 
-    private fun moveSelected(delta: Int) {
-        val target = selectedClip + delta
-        if (selectedClip !in clipState.indices || target !in clipState.indices) return
+    private fun moveClip(from: Int, to: Int) {
+        if (from !in clipState.indices || to !in clipState.indices || from == to) return
         rememberUndo()
-        val item = clipState.removeAt(selectedClip)
-        clipState.add(target, item)
-        selectedClip = target
+        val item = clipState.removeAt(from)
+        clipState.add(to, item)
+        selectedClip = to
         rebuildPlaylist(selectedClip, 0L)
         saveProject()
         status = "Timeline order updated"
     }
+
+    private fun moveSelected(delta: Int) = moveClip(selectedClip, selectedClip + delta)
 
     private fun undo() {
         if (undoStates.isEmpty()) return
@@ -917,7 +921,27 @@ class MainActivity : ComponentActivity() {
                         Box(Modifier.width(112.dp).fillMaxSize().clip(RoundedCornerShape(5.dp))
                             .border(if (index == selectedClip) 2.dp else 1.dp,
                                 if (index == selectedClip) Color(0xFF21D4A2) else Color(0xFF414650), RoundedCornerShape(5.dp))
-                            .background(Color(0xFF252A33)).clickable {
+                            .background(Color(0xFF252A33))
+                            .pointerInput(index, clipState.size) {
+                                var dragDistance = 0f
+                                detectDragGesturesAfterLongPress(
+                                    onDragStart = { selectedClip = index; dragDistance = 0f },
+                                    onDragEnd = { dragDistance = 0f },
+                                    onDragCancel = { dragDistance = 0f },
+                                    onDrag = { change, dragAmount ->
+                                        change.consume()
+                                        dragDistance += dragAmount.x
+                                        if (dragDistance > 100f && index < clipState.lastIndex) {
+                                            moveClip(index, index + 1)
+                                            dragDistance = 0f
+                                        } else if (dragDistance < -100f && index > 0) {
+                                            moveClip(index, index - 1)
+                                            dragDistance = 0f
+                                        }
+                                    }
+                                )
+                            }
+                            .clickable {
                                 selectedClip = index; exo.seekTo(index, 0L); exo.pause()
                             }) {
                             if (thumb != null) Image(thumb!!.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
