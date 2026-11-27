@@ -341,18 +341,31 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun renderClipsFromProject(): List<EditClip> {
+        val imagesByUri = clipState.associateBy({ it.uri }, { it.isImage })
+        return editorProject.videoTracks.firstOrNull().orEmpty().map { clip ->
+            EditClip(uri = clip.sourceUri, durationMs = clip.sourceDurationMs, inMs = clip.sourceInMs, outMs = clip.sourceOutMs,
+                id = clip.id.toLongOrNull() ?: clip.id.hashCode().toLong(), speed = clip.speedPoints.firstOrNull()?.multiplier ?: 1f,
+                isImage = imagesByUri[clip.sourceUri] == true, rotationDegrees = clip.transform.rotationDegrees,
+                brightness = clip.color.brightness, contrast = clip.color.contrast - 1f, scale = clip.transform.scaleX,
+                muted = clip.muted, volume = clip.volume)
+        }
+    }
+
     private fun rebuildPlaylist(index: Int = selectedClip, localPositionMs: Long = 0L, autoPlay: Boolean = false) {
         val p = player ?: run {
             status = "Preview player is not ready yet"
             return
         }
-        if (clipState.isEmpty()) {
+        editorProject = buildProjectModel()
+        val renderClips = renderClipsFromProject()
+        if (renderClips.isEmpty()) {
             p.playWhenReady = false
             p.clearMediaItems()
             playbackDiagnostic = "No media loaded"
             return
         }
-        val items = clipState.map { clip ->
+        val items = renderClips.map { clip ->
             val builder = MediaItem.Builder().setUri(Uri.parse(clip.uri))
             if (clip.isImage) {
                 builder.setImageDurationMs((clip.outMs - clip.inMs).coerceAtLeast(250L))
@@ -366,7 +379,7 @@ class MainActivity : ComponentActivity() {
             builder.build()
         }
         val target = index.coerceIn(0, items.lastIndex)
-        val effects = videoEffectsFor(clipState[target])
+        val effects = videoEffectsFor(renderClips[target])
         if (effects.isNotEmpty()) {
             try { p.setVideoEffects(effects); previewEffectsApplied = true }
             catch (error: Exception) {
@@ -374,9 +387,9 @@ class MainActivity : ComponentActivity() {
                 playbackDiagnostic = "Preview effect unavailable: ${error.message ?: error.javaClass.simpleName}"
             }
         }
-        p.volume = if (clipState[target].muted) 0f else clipState[target].volume
+        p.volume = if (renderClips[target].muted) 0f else renderClips[target].volume
         p.playWhenReady = false
-        p.setMediaItems(items, target, localPositionMs.coerceIn(0L, (clipState[target].outMs - clipState[target].inMs).coerceAtLeast(0L)))
+        p.setMediaItems(items, target, localPositionMs.coerceIn(0L, (renderClips[target].outMs - renderClips[target].inMs).coerceAtLeast(0L)))
         p.prepare()
         p.playWhenReady = autoPlay
         if (autoPlay) p.play() else p.pause()
@@ -1026,13 +1039,15 @@ class MainActivity : ComponentActivity() {
 
     private fun exportProject() {
         if (clipState.isEmpty() || exporting) return
+        editorProject = buildProjectModel()
+        val renderClips = renderClipsFromProject()
         val outputDirectory = getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: cacheDir
         if (!outputDirectory.exists() && !outputDirectory.mkdirs()) {
             status = "Export failed: cannot create output folder"
             return
         }
         val output = File(outputDirectory, "ProEditStudio_${System.currentTimeMillis()}.mp4")
-        val edited = clipState.map { clip ->
+        val edited = renderClips.map { clip ->
             val itemBuilder = MediaItem.Builder().setUri(Uri.parse(clip.uri))
             if (clip.isImage) itemBuilder.setImageDurationMs((clip.outMs - clip.inMs).coerceAtLeast(250L))
             else itemBuilder.setClippingConfiguration(MediaItem.ClippingConfiguration.Builder().setStartPositionMs(clip.inMs).setEndPositionMs(clip.outMs).build())
@@ -1069,7 +1084,7 @@ class MainActivity : ComponentActivity() {
         }
         val videoSequence = EditedMediaItemSequence.withVideoFrom(edited)
         val sequences = mutableListOf(videoSequence)
-        clipState.forEachIndexed { clipIndex, clip ->
+        renderClips.forEachIndexed { clipIndex, clip ->
             if (!clip.isImage && !clip.muted && hasAudioTrack(clip.uri)) {
                 val sourceItem = MediaItem.Builder()
                     .setUri(Uri.parse(clip.uri))
@@ -1086,7 +1101,7 @@ class MainActivity : ComponentActivity() {
                     })
                     .setEffects(androidx.media3.transformer.Effects(createAudioProcessors(clip.volume), emptyList()))
                     .build()
-                val timelineStartMs = clipState.take(clipIndex).sumOf { it.lengthMs }
+                val timelineStartMs = renderClips.take(clipIndex).sumOf { it.lengthMs }
                 val sequenceBuilder = EditedMediaItemSequence.Builder(setOf(C.TRACK_TYPE_AUDIO))
                 if (timelineStartMs > 0L) sequenceBuilder.addGap(timelineStartMs * 1_000L)
                 sequenceBuilder.addItem(audioItem)
