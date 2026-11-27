@@ -6,7 +6,7 @@ on:
     branches: [ "main", "capcut-class-rebuild" ]
 
 concurrency:
-  group: android-apk-${{ github.ref }}
+  group: android-apk-v2-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -15,6 +15,7 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     env:
       ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
       ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
