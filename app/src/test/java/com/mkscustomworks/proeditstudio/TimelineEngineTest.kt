@@ -207,7 +207,7 @@ class TimelineEngineTest {
         val pip = VideoClip(sourceUri = "content://video/pip", sourceDurationMs = 3_000L, timelineStartMs = 2_000L)
         val audio = AudioClip(sourceUri = "content://audio/music", sourceDurationMs = 5_000L,
             timelineStartMs = 3_000L, fadeInMs = 1_000L)
-        val title = TextLayer(text = "Title", timelineStartMs = 2_500L, durationMs = 1_000L)
+        val title = TextLayer(text = "Title", timelineStartMs = 2_500L, durationMs = 1_500L)
         val logo = OverlayLayer(sourceUri = "content://image/logo", timelineStartMs = 3_000L, durationMs = 2_000L)
         val project = EditorProject(
             videoTracks = listOf(listOf(baseVideo), listOf(pip)),
