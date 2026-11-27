@@ -1,0 +1,259 @@
+package com.mkscustomworks.proeditstudio
+
+import java.util.UUID
+import kotlin.math.max
+import kotlin.math.min
+
+/**
+ * Transactional editing operations for the local timeline.
+ *
+ * All positions are timeline milliseconds; sourceIn/sourceOut remain source-media milliseconds.
+ * Every operation returns a new immutable project snapshot so it can be committed to ProjectHistory.
+ * Rendering and UI must consume the same EditorProject instance.
+ */
+object TimelineEngine {
+    private fun EditorProject.changed(
+        videoTracks: List<List<VideoClip>> = videoTracks,
+        audioTracks: List<List<AudioClip>> = audioTracks,
+        textLayers: List<TextLayer> = textLayers,
+        overlayLayers: List<OverlayLayer> = overlayLayers,
+        playheadMs: Long = this.playheadMs
+    ) = copy(
+        videoTracks = videoTracks,
+        audioTracks = audioTracks,
+        textLayers = textLayers,
+        overlayLayers = overlayLayers,
+        playheadMs = playheadMs.coerceAtLeast(0L)
+    ).touch()
+
+    fun insertVideo(project: EditorProject, clip: VideoClip, track: Int = 0, atMs: Long = clip.timelineStartMs): EditorProject {
+        require(track >= 0)
+        val tracks = project.videoTracks.toMutableList()
+        while (tracks.size <= track) tracks.add(emptyList())
+        val start = atMs.coerceAtLeast(0L)
+        val shifted = tracks[track].map { existing ->
+            if (existing.timelineStartMs >= start) existing.copy(timelineStartMs = existing.timelineStartMs + clip.sourceLengthMs)
+            else existing
+        }
+        tracks[track] = (shifted + clip.copy(timelineStartMs = start)).sortedBy { it.timelineStartMs }
+        return project.changed(videoTracks = tracks)
+    }
+
+    fun appendVideo(project: EditorProject, clip: VideoClip, track: Int = 0): EditorProject {
+        val end = project.videoTracks.getOrNull(track)?.maxOfOrNull { it.timelineEndMs } ?: 0L
+        return insertVideo(project, clip, track, end)
+    }
+
+    fun moveVideo(project: EditorProject, clipId: String, newStartMs: Long, ripple: Boolean = false): EditorProject {
+        var found = false
+        val tracks = project.videoTracks.map { track ->
+            val moving = track.firstOrNull { it.id == clipId } ?: return@map track
+            found = true
+            val start = newStartMs.coerceAtLeast(0L)
+            val delta = start - moving.timelineStartMs
+            track.map { clip ->
+                when {
+                    clip.id == clipId -> clip.copy(timelineStartMs = start)
+                    ripple && delta > 0 && clip.timelineStartMs >= moving.timelineEndMs ->
+                        clip.copy(timelineStartMs = clip.timelineStartMs + delta)
+                    ripple && delta < 0 && clip.timelineStartMs >= start + moving.sourceLengthMs ->
+                        clip.copy(timelineStartMs = (clip.timelineStartMs + delta).coerceAtLeast(0L))
+                    else -> clip
+                }
+            }.sortedBy { it.timelineStartMs }
+        }
+        return if (found) project.changed(videoTracks = tracks) else project
+    }
+
+    fun trimVideo(project: EditorProject, clipId: String, sourceInMs: Long, sourceOutMs: Long): EditorProject {
+        var found = false
+        val tracks = project.videoTracks.map { track -> track.map { clip ->
+            if (clip.id != clipId) clip else {
+                found = true
+                val start = sourceInMs.coerceIn(0L, clip.sourceDurationMs)
+                val end = sourceOutMs.coerceIn(start, clip.sourceDurationMs)
+                clip.copy(sourceInMs = start, sourceOutMs = end)
+            }
+        } }
+        return if (found) project.changed(videoTracks = tracks) else project
+    }
+
+    fun splitVideo(project: EditorProject, clipId: String, timelinePositionMs: Long): EditorProject {
+        var split = false
+        val tracks = project.videoTracks.map { track -> track.flatMap { clip ->
+            if (clip.id != clipId || timelinePositionMs <= clip.timelineStartMs || timelinePositionMs >= clip.timelineEndMs) {
+                listOf(clip)
+            } else {
+                val offset = timelinePositionMs - clip.timelineStartMs
+                val sourceSplit = (clip.sourceInMs + offset).coerceIn(clip.sourceInMs, clip.sourceOutMs)
+                split = true
+                listOf(
+                    clip.copy(sourceOutMs = sourceSplit, transitionOut = TransitionKind.NONE),
+                    clip.copy(
+                        id = UUID.randomUUID().toString(),
+                        sourceInMs = sourceSplit,
+                        timelineStartMs = timelinePositionMs
+                    )
+                )
+            }
+        } } 
+        return if (split) project.changed(videoTracks = tracks) else project
+    }
+
+    fun deleteVideo(project: EditorProject, clipId: String, ripple: Boolean = true): EditorProject {
+        val target = project.videoTracks.flatten().firstOrNull { it.id == clipId } ?: return project
+        val tracks = project.videoTracks.map { track ->
+            val remaining = track.filterNot { it.id == clipId }
+            if (!ripple) remaining else remaining.map { clip ->
+                if (clip.timelineStartMs >= target.timelineEndMs) {
+                    clip.copy(timelineStartMs = (clip.timelineStartMs - target.sourceLengthMs).coerceAtLeast(0L))
+                } else clip
+            }
+        }
+        return project.changed(videoTracks = tracks)
+    }
+
+    fun duplicateVideo(project: EditorProject, clipId: String, atMs: Long? = null): EditorProject {
+        val pair = project.videoTracks.withIndex().firstNotNullOfOrNull { (trackIndex, track) ->
+            track.firstOrNull { it.id == clipId }?.let { trackIndex to it }
+        } ?: return project
+        val (trackIndex, source) = pair
+        val start = atMs ?: source.timelineEndMs
+        return insertVideo(project, source.copy(id = UUID.randomUUID().toString()), trackIndex, start)
+    }
+
+    fun addAudio(project: EditorProject, clip: AudioClip, track: Int = 0): EditorProject {
+        require(track >= 0)
+        val tracks = project.audioTracks.toMutableList()
+        while (tracks.size <= track) tracks.add(emptyList())
+        tracks[track] = (tracks[track] + clip.copy(timelineStartMs = clip.timelineStartMs.coerceAtLeast(0L)))
+            .sortedBy { it.timelineStartMs }
+        return project.changed(audioTracks = tracks)
+    }
+
+    fun moveAudio(project: EditorProject, clipId: String, startMs: Long): EditorProject {
+        var found = false
+        val tracks = project.audioTracks.map { track -> track.map { clip ->
+            if (clip.id == clipId) {
+                found = true
+                clip.copy(timelineStartMs = startMs.coerceAtLeast(0L))
+            } else clip
+        }.sortedBy { it.timelineStartMs } }
+        return if (found) project.changed(audioTracks = tracks) else project
+    }
+
+    fun trimAudio(project: EditorProject, clipId: String, sourceInMs: Long, sourceOutMs: Long): EditorProject {
+        var found = false
+        val tracks = project.audioTracks.map { track -> track.map { clip ->
+            if (clip.id != clipId) clip else {
+                found = true
+                val start = sourceInMs.coerceIn(0L, clip.sourceDurationMs)
+                clip.copy(sourceInMs = start, sourceOutMs = sourceOutMs.coerceIn(start, clip.sourceDurationMs))
+            }
+        } }
+        return if (found) project.changed(audioTracks = tracks) else project
+    }
+
+    fun setAudioMix(project: EditorProject, clipId: String, volume: Float? = null, muted: Boolean? = null,
+                    fadeInMs: Long? = null, fadeOutMs: Long? = null): EditorProject {
+        var found = false
+        val tracks = project.audioTracks.map { track -> track.map { clip ->
+            if (clip.id != clipId) clip else {
+                found = true
+                clip.copy(
+                    volume = (volume ?: clip.volume).coerceIn(0f, 2f),
+                    muted = muted ?: clip.muted,
+                    fadeInMs = (fadeInMs ?: clip.fadeInMs).coerceIn(0L, clip.sourceLengthMs),
+                    fadeOutMs = (fadeOutMs ?: clip.fadeOutMs).coerceIn(0L, clip.sourceLengthMs)
+                )
+            }
+        } }
+        return if (found) project.changed(audioTracks = tracks) else project
+    }
+
+    fun deleteAudio(project: EditorProject, clipId: String): EditorProject =
+        project.changed(audioTracks = project.audioTracks.map { it.filterNot { clip -> clip.id == clipId } })
+
+    fun addText(project: EditorProject, layer: TextLayer): EditorProject =
+        project.changed(textLayers = project.textLayers + layer.copy(
+            timelineStartMs = layer.timelineStartMs.coerceAtLeast(0L),
+            durationMs = layer.durationMs.coerceAtLeast(1L)
+        ))
+
+    fun updateText(project: EditorProject, layer: TextLayer): EditorProject {
+        if (project.textLayers.none { it.id == layer.id }) return project
+        return project.changed(textLayers = project.textLayers.map { if (it.id == layer.id) layer else it })
+    }
+
+    fun deleteText(project: EditorProject, layerId: String): EditorProject =
+        project.changed(textLayers = project.textLayers.filterNot { it.id == layerId })
+
+    fun addOverlay(project: EditorProject, layer: OverlayLayer): EditorProject =
+        project.changed(overlayLayers = project.overlayLayers + layer.copy(
+            timelineStartMs = layer.timelineStartMs.coerceAtLeast(0L),
+            durationMs = layer.durationMs.coerceAtLeast(1L)
+        ))
+
+    fun updateOverlay(project: EditorProject, layer: OverlayLayer): EditorProject {
+        if (project.overlayLayers.none { it.id == layer.id }) return project
+        return project.changed(overlayLayers = project.overlayLayers.map { if (it.id == layer.id) layer else it })
+    }
+
+    fun deleteOverlay(project: EditorProject, layerId: String): EditorProject =
+        project.changed(overlayLayers = project.overlayLayers.filterNot { it.id == layerId })
+
+    fun setVideoTransform(project: EditorProject, clipId: String, transform: Transform2D): EditorProject {
+        var found = false
+        val tracks = project.videoTracks.map { track -> track.map { clip ->
+            if (clip.id == clipId) { found = true; clip.copy(transform = transform.copy(
+                scaleX = transform.scaleX.coerceIn(0.05f, 10f),
+                scaleY = transform.scaleY.coerceIn(0.05f, 10f),
+                opacity = transform.opacity.coerceIn(0f, 1f)
+            )) } else clip
+        } }
+        return if (found) project.changed(videoTracks = tracks) else project
+    }
+
+    fun setSpeed(project: EditorProject, clipId: String, multiplier: Float): EditorProject {
+        val speed = multiplier.coerceIn(0.1f, 8f)
+        var found = false
+        val tracks = project.videoTracks.map { track -> track.map { clip ->
+            if (clip.id == clipId) {
+                found = true
+                clip.copy(speedPoints = listOf(SpeedPoint(0L, speed)))
+            } else clip
+        } }
+        return if (found) project.changed(videoTracks = tracks) else project
+    }
+
+    fun setTransition(project: EditorProject, clipId: String, kind: TransitionKind, durationMs: Long): EditorProject {
+        var found = false
+        val tracks = project.videoTracks.map { track -> track.map { clip ->
+            if (clip.id == clipId) {
+                found = true
+                clip.copy(transitionOut = kind, transitionDurationMs = durationMs.coerceIn(0L, min(5000L, clip.sourceLengthMs / 2)))
+            } else clip
+        } }
+        return if (found) project.changed(videoTracks = tracks) else project
+    }
+
+    fun setColor(project: EditorProject, clipId: String, adjustments: ColorAdjustments): EditorProject {
+        var found = false
+        val tracks = project.videoTracks.map { track -> track.map { clip ->
+            if (clip.id == clipId) { found = true; clip.copy(color = adjustments) } else clip
+        } }
+        return if (found) project.changed(videoTracks = tracks) else project
+    }
+
+    fun setAspectRatio(project: EditorProject, ratio: ProjectAspectRatio): EditorProject =
+        project.copy(aspectRatio = ratio).touch()
+
+    fun setExportSettings(project: EditorProject, settings: ExportSettings): EditorProject =
+        project.copy(exportSettings = settings.copy(
+            frameRate = settings.frameRate.coerceIn(12, 120),
+            bitrateMbps = settings.bitrateMbps.coerceIn(1, 100)
+        )).touch()
+
+    fun setPlayhead(project: EditorProject, positionMs: Long): EditorProject =
+        project.copy(playheadMs = positionMs.coerceIn(0L, max(project.durationMs, 0L)))
+}
