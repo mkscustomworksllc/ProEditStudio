@@ -700,8 +700,12 @@ class MainActivity : Activity() {
         }
         if (count > 0) {
             selectedClipIndex = count - 1
-            exo.seekTo(count - 1, 0L)
-            refreshClipList()
+            selectedUri = clipUris.getOrNull(selectedClipIndex)
+            val lastDuration = getWindowDurationMs(exo, selectedClipIndex)
+            exo.seekTo(selectedClipIndex, (lastDuration - 1L).coerceAtLeast(0L))
+            trimStartMs = clipStartMs.getOrNull(selectedClipIndex) ?: 0L
+            trimEndMs = clipEndMs.getOrNull(selectedClipIndex) ?: lastDuration
+            syncSelectedTrimUi()
             updateTimelinePlayhead(durationMs, false)
         }
     }
