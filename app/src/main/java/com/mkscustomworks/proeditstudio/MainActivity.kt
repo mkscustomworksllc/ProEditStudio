@@ -386,7 +386,7 @@ class MainActivity : Activity() {
                     playerView.alpha = 1f
                 }
                 transitionFadeBoundary = -1
-                refreshClipList()
+                if (!isScrubbing) refreshClipList()
                 syncSelectedTrimUi()
             }
             override fun onTimelineChanged(timeline: Timeline, reason: Int) {
@@ -482,6 +482,7 @@ class MainActivity : Activity() {
             if (p == null || durationMs <= 0L || timelineContent.width <= 0) return@setOnTouchListener true
             when (event.actionMasked) {
                 android.view.MotionEvent.ACTION_DOWN -> {
+                    isScrubbing = true
                     handle.parent?.requestDisallowInterceptTouchEvent(true)
                     p.pause()
                     playButton.text = "Play"
@@ -496,11 +497,15 @@ class MainActivity : Activity() {
                     seekProjectPosition(p, target)
                     updateTimelinePlayhead(target, false)
                     if (event.actionMasked == android.view.MotionEvent.ACTION_UP) {
+                        isScrubbing = false
                         handle.parent?.requestDisallowInterceptTouchEvent(false)
+                        refreshClipList()
+                        updateTimelinePlayhead(target, false)
                     }
                     true
                 }
                 android.view.MotionEvent.ACTION_CANCEL -> {
+                    isScrubbing = false
                     handle.parent?.requestDisallowInterceptTouchEvent(false)
                     true
                 }
