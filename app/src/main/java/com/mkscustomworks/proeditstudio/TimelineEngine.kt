@@ -13,10 +13,10 @@ import kotlin.math.min
  */
 object TimelineEngine {
     private fun EditorProject.changed(
-        videoTracks: List<List<VideoClip>> = videoTracks,
-        audioTracks: List<List<AudioClip>> = audioTracks,
-        textLayers: List<TextLayer> = textLayers,
-        overlayLayers: List<OverlayLayer> = overlayLayers,
+        videoTracks: List<List<VideoClip>> = this.videoTracks,
+        audioTracks: List<List<AudioClip>> = this.audioTracks,
+        textLayers: List<TextLayer> = this.textLayers,
+        overlayLayers: List<OverlayLayer> = this.overlayLayers,
         playheadMs: Long = this.playheadMs
     ) = copy(
         videoTracks = videoTracks,
