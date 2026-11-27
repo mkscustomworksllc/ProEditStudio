@@ -338,7 +338,7 @@ class MainActivity : ComponentActivity() {
             videoEffects.add(androidx.media3.effect.Presentation.createForHeight(
                 1080, androidx.media3.effect.Presentation.LAYOUT_SCALE_TO_FIT
             ))
-            val overlayEffects = mutableListOf<androidx.media3.effect.TextureOverlay>()
+            val overlayEffects = mutableListOf<androidx.media3.common.Effect>()
             if (overlayText.isNotBlank()) {
                 val styled = android.text.SpannableString(overlayText)
                 styled.setSpan(android.text.style.ForegroundColorSpan(android.graphics.Color.WHITE), 0, styled.length, android.text.SpannableString.SPAN_EXCLUSIVE_EXCLUSIVE)
