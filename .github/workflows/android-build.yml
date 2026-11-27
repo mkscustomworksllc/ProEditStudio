@@ -11,6 +11,11 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
     steps:
       - name: Check out source
         uses: actions/checkout@v4
@@ -33,13 +38,26 @@ jobs:
         with:
           gradle-version: "8.9"
 
-      - name: Build debug APK
-        run: gradle --no-daemon assembleDebug
+      - name: Build signed update APK
+        if: ${{ env.ANDROID_KEYSTORE_BASE64 != '' && env.ANDROID_KEYSTORE_PASSWORD != '' && env.ANDROID_KEY_ALIAS != '' && env.ANDROID_KEY_PASSWORD != '' }}
+        run: |
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/proeditstudio-release.jks"
+          export ANDROID_KEYSTORE_PATH="$RUNNER_TEMP/proeditstudio-release.jks"
+          gradle --no-daemon assembleRelease
+          mkdir -p build/distribution
+          cp app/build/outputs/apk/release/app-release.apk build/distribution/ProEditStudio-update.apk
+
+      - name: Build development APK (signing secrets not configured)
+        if: ${{ env.ANDROID_KEYSTORE_BASE64 == '' || env.ANDROID_KEYSTORE_PASSWORD == '' || env.ANDROID_KEY_ALIAS == '' || env.ANDROID_KEY_PASSWORD == '' }}
+        run: |
+          gradle --no-daemon assembleDebug
+          mkdir -p build/distribution
+          cp app/build/outputs/apk/debug/app-debug.apk build/distribution/ProEditStudio-debug-only.apk
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: ProEditStudio-debug
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: ProEditStudio-APK
+          path: build/distribution/*.apk
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 30
