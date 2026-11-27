@@ -44,8 +44,8 @@ object TimelineRenderPlanner {
         val video = mutableListOf<VideoLayerFrame>()
         project.videoTracks.forEachIndexed { trackIndex, track ->
             val ordered = track.sortedBy { it.timelineStartMs }
-            ordered.forEachIndexed { index, clip ->
-                if (time < clip.timelineStartMs || time >= clip.timelineEndMs) return@forEachIndexed
+            ordered.forEachIndexed clipLoop@ { index, clip ->
+                if (time < clip.timelineStartMs || time >= clip.timelineEndMs) return@clipLoop
                 val local = (time - clip.timelineStartMs).coerceAtLeast(0L)
                 val sourceOffset = clip.sourceOffsetForTimelineOffset(local)
                 var opacity = evaluate(clip.opacityKeyframes, local, clip.transform.opacity).coerceIn(0f, 1f)
