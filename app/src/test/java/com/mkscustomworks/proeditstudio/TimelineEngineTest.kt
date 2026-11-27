@@ -66,7 +66,7 @@ class TimelineEngineTest {
         val changed = TimelineEngine.setSpeed(project, first.id, 12f)
         val result = changed.videoTracks.first().first()
         assertEquals(8f, result.speedPoints.single().multiplier, 0.001f)
-        assertEquals(1_250L, result.timelineDurationMs)
+        assertEquals(10_000L, result.sourceLengthMs)
     }
 
     @Test fun projectHistoryUndoesAndRedoesTimelineEdits() {
