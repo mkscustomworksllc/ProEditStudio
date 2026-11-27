@@ -315,6 +315,7 @@ class TimelineEngineTest {
         assertEquals(0.86f, frame.video.first { it.clip.id == second.id }.transform.scaleX, 0.001f)
     }
 
+    // The current compositor approximates wipe with a horizontal scale reveal; this is not a true edge mask.
     @Test fun wipeTransitionUsesDirectionalScaleRevealProxy() {
         val first = VideoClip(sourceUri = "content://video/wipe-a", sourceDurationMs = 5_000L)
         val second = VideoClip(sourceUri = "content://video/wipe-b", sourceDurationMs = 5_000L, timelineStartMs = 5_000L)
