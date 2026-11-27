@@ -310,9 +310,8 @@ class MainActivity : ComponentActivity() {
             }
             builder.build()
         }
-        @Suppress("DEPRECATION")
-        val sequence = EditedMediaItemSequence(edited)
-        val sequences = mutableListOf(sequence)
+        val videoSequence = EditedMediaItemSequence.withAudioAndVideoFrom(edited)
+        val sequences = mutableListOf(videoSequence)
         audioTrackUri?.let { trackUri ->
             val audioItem = EditedMediaItem.Builder(MediaItem.fromUri(Uri.parse(trackUri)))
                 .setRemoveVideo(true)
