@@ -258,4 +258,101 @@ object TimelineEngine {
 
     fun setPlayhead(project: EditorProject, positionMs: Long): EditorProject =
         project.copy(playheadMs = positionMs.coerceIn(0L, max(project.durationMs, 0L)))
+
+    /** Returns the closest edit boundary when it falls within the requested snap tolerance. */
+    fun snapPosition(project: EditorProject, proposedMs: Long, toleranceMs: Long = 120L): Long {
+        val candidates = buildList {
+            project.videoTracks.flatten().forEach { add(it.timelineStartMs); add(it.timelineEndMs) }
+            project.audioTracks.flatten().forEach { add(it.timelineStartMs); add(it.timelineEndMs) }
+            project.textLayers.forEach { add(it.timelineStartMs); add(it.timelineStartMs + it.durationMs) }
+            project.overlayLayers.forEach { add(it.timelineStartMs); add(it.timelineStartMs + it.durationMs) }
+            add(0L)
+            add(project.durationMs)
+        }
+        val nearest = candidates.minByOrNull { kotlin.math.abs(it - proposedMs) } ?: return proposedMs.coerceAtLeast(0L)
+        return if (kotlin.math.abs(nearest - proposedMs) <= toleranceMs.coerceAtLeast(0L)) nearest
+        else proposedMs.coerceAtLeast(0L)
+    }
+
+    /** Adds or replaces a speed-ramp control point using clip-local source milliseconds. */
+    fun setSpeedPoint(project: EditorProject, clipId: String, sourceOffsetMs: Long, multiplier: Float): EditorProject {
+        var found = false
+        val tracks = project.videoTracks.map { track -> track.map { clip ->
+            if (clip.id != clipId) clip else {
+                found = true
+                val offset = sourceOffsetMs.coerceIn(0L, clip.sourceLengthMs)
+                val points = (clip.speedPoints.filterNot { it.timeMs == offset } +
+                    SpeedPoint(offset, multiplier.coerceIn(0.1f, 8f)))
+                    .sortedBy { it.timeMs }
+                clip.copy(speedPoints = points)
+            }
+        } }
+        return if (found) project.changed(videoTracks = tracks) else project
+    }
+
+    fun removeSpeedPoint(project: EditorProject, clipId: String, sourceOffsetMs: Long): EditorProject {
+        var found = false
+        val tracks = project.videoTracks.map { track -> track.map { clip ->
+            if (clip.id != clipId) clip else {
+                found = true
+                val points = clip.speedPoints.filterNot { it.timeMs == sourceOffsetMs }
+                    .ifEmpty { listOf(SpeedPoint(0L, 1f)) }
+                clip.copy(speedPoints = points)
+            }
+        } }
+        return if (found) project.changed(videoTracks = tracks) else project
+    }
+
+    fun setReverse(project: EditorProject, clipId: String, reverse: Boolean): EditorProject {
+        var found = false
+        val tracks = project.videoTracks.map { track -> track.map { clip ->
+            if (clip.id == clipId) { found = true; clip.copy(reverse = reverse) } else clip
+        } }
+        return if (found) project.changed(videoTracks = tracks) else project
+    }
+
+    fun setVideoOpacityKeyframe(project: EditorProject, clipId: String, timeMs: Long, opacity: Float): EditorProject {
+        var found = false
+        val tracks = project.videoTracks.map { track -> track.map { clip ->
+            if (clip.id != clipId) clip else {
+                found = true
+                val frame = Keyframe(timeMs.coerceIn(0L, clip.timelineLengthMs), opacity.coerceIn(0f, 1f))
+                clip.copy(opacityKeyframes = (clip.opacityKeyframes.filterNot { it.timeMs == frame.timeMs } + frame)
+                    .sortedBy { it.timeMs })
+            }
+        } }
+        return if (found) project.changed(videoTracks = tracks) else project
+    }
+
+    fun setTextOpacityKeyframe(project: EditorProject, layerId: String, timeMs: Long, opacity: Float): EditorProject {
+        if (project.textLayers.none { it.id == layerId }) return project
+        val layers = project.textLayers.map { layer ->
+            if (layer.id != layerId) layer else {
+                val frame = Keyframe(timeMs.coerceIn(0L, layer.durationMs), opacity.coerceIn(0f, 1f))
+                layer.copy(opacityKeyframes = (layer.opacityKeyframes.filterNot { it.timeMs == frame.timeMs } + frame)
+                    .sortedBy { it.timeMs })
+            }
+        }
+        return project.changed(textLayers = layers)
+    }
+
+    fun moveText(project: EditorProject, layerId: String, startMs: Long, durationMs: Long? = null): EditorProject {
+        if (project.textLayers.none { it.id == layerId }) return project
+        return project.changed(textLayers = project.textLayers.map { layer ->
+            if (layer.id != layerId) layer else layer.copy(
+                timelineStartMs = startMs.coerceAtLeast(0L),
+                durationMs = (durationMs ?: layer.durationMs).coerceAtLeast(1L)
+            )
+        })
+    }
+
+    fun moveOverlay(project: EditorProject, layerId: String, startMs: Long, durationMs: Long? = null): EditorProject {
+        if (project.overlayLayers.none { it.id == layerId }) return project
+        return project.changed(overlayLayers = project.overlayLayers.map { layer ->
+            if (layer.id != layerId) layer else layer.copy(
+                timelineStartMs = startMs.coerceAtLeast(0L),
+                durationMs = (durationMs ?: layer.durationMs).coerceAtLeast(1L)
+            )
+        })
+    }
 }
