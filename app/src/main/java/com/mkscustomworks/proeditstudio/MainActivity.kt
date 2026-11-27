@@ -131,6 +131,8 @@ class MainActivity : ComponentActivity() {
     private var exportFps by mutableIntStateOf(30)
     private val audioTrackUris = mutableStateListOf<String>()
     private val audioTrackVolumes = mutableStateListOf<Float>()
+    private val audioTrackFadeInMs = mutableStateListOf<Long>()
+    private val audioTrackFadeOutMs = mutableStateListOf<Long>()
     private var player: ExoPlayer? = null
     private var activeTransformer: Transformer? = null
     private var activeExportFile: File? = null
@@ -402,6 +404,8 @@ class MainActivity : ComponentActivity() {
             .put("clips", json.toString())
             .put("audio_uris", JSONArray(audioTrackUris).toString())
             .put("audio_volumes", JSONArray(audioTrackVolumes).toString())
+            .put("audio_fade_in", JSONArray(audioTrackFadeInMs).toString())
+            .put("audio_fade_out", JSONArray(audioTrackFadeOutMs).toString())
             .put("canvas_ratio", canvasRatio)
             .put("overlay_text", overlayText)
             .put("text_size", overlayTextSizeSp)
@@ -423,6 +427,8 @@ class MainActivity : ComponentActivity() {
             .putString("clips", json.toString())
             .putString("audio_uris", JSONArray(audioTrackUris).toString())
             .putString("audio_volumes", JSONArray(audioTrackVolumes).toString())
+            .putString("audio_fade_in", JSONArray(audioTrackFadeInMs).toString())
+            .putString("audio_fade_out", JSONArray(audioTrackFadeOutMs).toString())
             .putString("audio_uri", audioTrackUris.firstOrNull())
             .putString("canvas_ratio", canvasRatio)
             .putString("overlay_text", overlayText)
@@ -522,6 +528,14 @@ class MainActivity : ComponentActivity() {
         val volumes = JSONArray(snapshot.optString("audio_volumes", "[]"))
         for (i in 0 until volumes.length()) audioTrackVolumes.add(volumes.optDouble(i, 1.0).toFloat().coerceIn(0f, 1f))
         while (audioTrackVolumes.size < audioTrackUris.size) audioTrackVolumes.add(1f)
+        audioTrackFadeInMs.clear()
+        audioTrackFadeOutMs.clear()
+        val fadesIn = JSONArray(preferences.getString("audio_fade_in", "[]") ?: "[]")
+        val fadesOut = JSONArray(preferences.getString("audio_fade_out", "[]") ?: "[]")
+        for (i in 0 until fadesIn.length()) audioTrackFadeInMs.add(fadesIn.optLong(i, 0L).coerceIn(0L, 10_000L))
+        for (i in 0 until fadesOut.length()) audioTrackFadeOutMs.add(fadesOut.optLong(i, 0L).coerceIn(0L, 10_000L))
+        while (audioTrackFadeInMs.size < audioTrackUris.size) audioTrackFadeInMs.add(0L)
+        while (audioTrackFadeOutMs.size < audioTrackUris.size) audioTrackFadeOutMs.add(0L)
         canvasRatio = snapshot.optString("canvas_ratio", "Original")
         overlayText = snapshot.optString("overlay_text", "")
         overlayTextSizeSp = snapshot.optDouble("text_size", 28.0).toFloat().coerceIn(12f, 72f)
@@ -551,6 +565,8 @@ class MainActivity : ComponentActivity() {
         clipState.clear()
         audioTrackUris.clear()
         audioTrackVolumes.clear()
+        audioTrackFadeInMs.clear()
+        audioTrackFadeOutMs.clear()
         overlayText = ""
         canvasRatio = "Original"
         exportHeight = 1080
@@ -654,8 +670,16 @@ class MainActivity : ComponentActivity() {
         val sequences = mutableListOf(videoSequence)
         audioTrackUris.forEachIndexed { trackIndex, trackUri ->
             val gain = audioTrackVolumes.getOrNull(trackIndex) ?: 1f
-            val gainProvider = androidx.media3.common.audio.DefaultGainProvider.Builder(gain.coerceIn(0f, 1f)).build()
-            val audioProcessor = androidx.media3.common.audio.GainProcessor(gainProvider)
+            val fadeInMs = audioTrackFadeInMs.getOrNull(trackIndex) ?: 0L
+            val fadeOutMs = audioTrackFadeOutMs.getOrNull(trackIndex) ?: 0L
+            val sourceDurationMs = durationOf(Uri.parse(trackUri))
+            val gainBuilder = androidx.media3.common.audio.DefaultGainProvider.Builder(gain.coerceIn(0f, 1f))
+            if (fadeInMs > 0L) gainBuilder.addFadeAt(0L, fadeInMs * 1_000L, androidx.media3.common.audio.DefaultGainProvider.FADE_IN_LINEAR)
+            if (fadeOutMs > 0L) {
+                val fadeStartUs = (sourceDurationMs - fadeOutMs).coerceAtLeast(0L) * 1_000L
+                gainBuilder.addFadeAt(fadeStartUs, fadeOutMs * 1_000L, androidx.media3.common.audio.DefaultGainProvider.FADE_OUT_LINEAR)
+            }
+            val audioProcessor = androidx.media3.common.audio.GainProcessor(gainBuilder.build())
             val audioItem = EditedMediaItem.Builder(MediaItem.fromUri(Uri.parse(trackUri)))
                 .setRemoveVideo(true)
                 .setEffects(androidx.media3.transformer.Effects(listOf(audioProcessor), emptyList()))
@@ -760,6 +784,8 @@ class MainActivity : ComponentActivity() {
                 if (!audioTrackUris.contains(uri.toString())) {
                     audioTrackUris.add(uri.toString())
                     audioTrackVolumes.add(1f)
+                    audioTrackFadeInMs.add(0L)
+                    audioTrackFadeOutMs.add(0L)
                 }
                 saveProject()
                 status = "${audioTrackUris.size} local audio track(s) added"
@@ -812,7 +838,18 @@ class MainActivity : ComponentActivity() {
                 audioPlayers.forEach { audioPlayer ->
                     if (exo.isPlaying) {
                         val target = playhead.coerceAtLeast(0L)
-                        audioPlayer.volume = audioTrackVolumes.getOrNull(audioPlayers.indexOf(audioPlayer)) ?: 1f
+                        val audioIndex = audioPlayers.indexOf(audioPlayer)
+                        val baseGain = audioTrackVolumes.getOrNull(audioIndex) ?: 1f
+                        val localAudioMs = audioPlayer.currentPosition
+                        val audioDurationMs = audioPlayer.duration.takeIf { it > 0L && it != C.TIME_UNSET } ?: 0L
+                        val fadeIn = audioTrackFadeInMs.getOrNull(audioIndex) ?: 0L
+                        val fadeOut = audioTrackFadeOutMs.getOrNull(audioIndex) ?: 0L
+                        var fadeGain = 1f
+                        if (fadeIn > 0L && localAudioMs < fadeIn) fadeGain *= (localAudioMs.toFloat() / fadeIn).coerceIn(0f, 1f)
+                        if (fadeOut > 0L && audioDurationMs > 0L && localAudioMs > audioDurationMs - fadeOut) {
+                            fadeGain *= ((audioDurationMs - localAudioMs).toFloat() / fadeOut).coerceIn(0f, 1f)
+                        }
+                        audioPlayer.volume = baseGain * fadeGain
                         if (!audioPlayer.isPlaying || kotlin.math.abs(audioPlayer.currentPosition - target) > 350L) {
                             audioPlayer.seekTo(target)
                         }
@@ -994,6 +1031,14 @@ class MainActivity : ComponentActivity() {
                             audioPlayers.getOrNull(index)?.volume = value
                             saveProject()
                         }, valueRange = 0f..1f, modifier = Modifier.height(22.dp))
+                        Text("Fade in", color = Color(0xFF8993A1), fontSize = 9.sp)
+                        Slider(value = (audioTrackFadeInMs.getOrNull(index) ?: 0L).toFloat(), onValueChange = { value ->
+                            if (index in audioTrackFadeInMs.indices) audioTrackFadeInMs[index] = value.toLong()
+                        }, onValueChangeFinished = { saveProject() }, valueRange = 0f..5_000f, modifier = Modifier.height(20.dp))
+                        Text("Fade out", color = Color(0xFF8993A1), fontSize = 9.sp)
+                        Slider(value = (audioTrackFadeOutMs.getOrNull(index) ?: 0L).toFloat(), onValueChange = { value ->
+                            if (index in audioTrackFadeOutMs.indices) audioTrackFadeOutMs[index] = value.toLong()
+                        }, onValueChangeFinished = { saveProject() }, valueRange = 0f..5_000f, modifier = Modifier.height(20.dp))
                     }
                 }
             }
@@ -1036,8 +1081,8 @@ class MainActivity : ComponentActivity() {
                     "Audio" -> Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(8.dp),
                         horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                         ToolAction("＋ Add audio", true) { audioPicker.launch(arrayOf("audio/*")) }
-                        ToolAction("Remove last", audioTrackUris.isNotEmpty()) { audioTrackUris.removeAt(audioTrackUris.lastIndex); if (audioTrackVolumes.isNotEmpty()) audioTrackVolumes.removeAt(audioTrackVolumes.lastIndex); saveProject(); status = "Audio track removed" }
-                        ToolAction("Remove all", audioTrackUris.isNotEmpty()) { audioTrackUris.clear(); audioTrackVolumes.clear(); saveProject(); status = "All audio tracks removed" }
+                        ToolAction("Remove last", audioTrackUris.isNotEmpty()) { audioTrackUris.removeAt(audioTrackUris.lastIndex); if (audioTrackVolumes.isNotEmpty()) audioTrackVolumes.removeAt(audioTrackVolumes.lastIndex); if (audioTrackFadeInMs.isNotEmpty()) audioTrackFadeInMs.removeAt(audioTrackFadeInMs.lastIndex); if (audioTrackFadeOutMs.isNotEmpty()) audioTrackFadeOutMs.removeAt(audioTrackFadeOutMs.lastIndex); saveProject(); status = "Audio track removed" }
+                        ToolAction("Remove all", audioTrackUris.isNotEmpty()) { audioTrackUris.clear(); audioTrackVolumes.clear(); audioTrackFadeInMs.clear(); audioTrackFadeOutMs.clear(); saveProject(); status = "All audio tracks removed" }
                     }
                     "Text" -> Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 5.dp)) {
                         OutlinedTextField(value = overlayText, onValueChange = { overlayText = it; saveProject() },
