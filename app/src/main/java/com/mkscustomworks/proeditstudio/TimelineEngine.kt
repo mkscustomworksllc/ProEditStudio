@@ -313,7 +313,7 @@ object TimelineEngine {
             val targetIndex = ordered.indexOfFirst { it.id == clipId }
             val target = ordered[targetIndex]
             val nextDuration = if (kind == TransitionKind.NONE) 0L
-                else durationMs.coerceIn(1L, min(5000L, target.sourceLengthMs / 2))
+                else durationMs.coerceIn(1L, min(5000L, target.timelineLengthMs / 2))
             val oldDuration = if (target.transitionOut == TransitionKind.NONE) 0L
                 else target.transitionDurationMs.coerceAtMost(target.timelineLengthMs)
             ordered[targetIndex] = target.copy(transitionOut = kind, transitionDurationMs = nextDuration)
