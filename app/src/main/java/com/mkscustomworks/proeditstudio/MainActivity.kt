@@ -11,6 +11,7 @@ import android.media.MediaMetadataRetriever
 import android.text.SpannableString
 import android.text.style.ForegroundColorSpan
 import android.widget.ImageView
+import android.util.LruCache
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
@@ -47,6 +48,7 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.OutputStream
 import java.util.Locale
+import java.util.concurrent.Executors
 
 @UnstableApi
 class MainActivity : Activity() {
@@ -76,6 +78,11 @@ class MainActivity : Activity() {
     private var isScrubbing = false
     private var transformer: Transformer? = null
     private val handler = Handler(Looper.getMainLooper())
+    // Decode timeline previews off the UI thread and keep only small, reusable frames in memory.
+    private val thumbnailExecutor = Executors.newFixedThreadPool(2)
+    private val thumbnailCache = object : LruCache<String, Bitmap>(12 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
+    }
     private val ticker = object : Runnable {
         override fun run() {
             val p = player
@@ -334,13 +341,59 @@ class MainActivity : Activity() {
         })
     }
 
-    private fun thumbnailFor(uri: Uri, timeUs: Long): Bitmap? {
-        val retriever = MediaMetadataRetriever()
-        return try {
-            retriever.setDataSource(this, uri)
-            retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-        } catch (_: Exception) { null } finally {
-            try { retriever.release() } catch (_: Exception) { }
+    private fun loadClipThumbnails(uri: Uri, imageViews: List<ImageView>) {
+        if (imageViews.isEmpty()) return
+        val uriKey = uri.toString()
+        val keys = imageViews.indices.map { "$uriKey#frame$it" }
+        imageViews.forEachIndexed { index, imageView ->
+            val key = keys[index]
+            imageView.tag = key
+            val cached = thumbnailCache.get(key)
+            if (cached != null) imageView.setImageBitmap(cached)
+        }
+        if (keys.all { thumbnailCache.get(it) != null }) return
+
+        thumbnailExecutor.execute {
+            val retriever = MediaMetadataRetriever()
+            try {
+                retriever.setDataSource(this, uri)
+                val durationUs = (retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                    ?.toLongOrNull() ?: 0L) * 1000L
+                imageViews.indices.forEach { index ->
+                    val key = keys[index]
+                    if (thumbnailCache.get(key) == null) {
+                        val fraction = when (index) {
+                            0 -> 0.02
+                            1 -> 0.34
+                            2 -> 0.67
+                            else -> 0.95
+                        }
+                        val timeUs = (durationUs * fraction).toLong().coerceAtLeast(0L)
+                        val frame = try {
+                            if (android.os.Build.VERSION.SDK_INT >= 27) {
+                                retriever.getScaledFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 240, 150)
+                            } else {
+                                retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)?.let {
+                                    val scaled = Bitmap.createScaledBitmap(it, 240, 150, true)
+                                    if (scaled !== it) it.recycle()
+                                    scaled
+                                }
+                            }
+                        } catch (_: Exception) { null }
+                        if (frame != null) {
+                            thumbnailCache.put(key, frame)
+                            handler.post {
+                                val target = imageViews.getOrNull(index)
+                                if (target != null && target.tag == key) target.setImageBitmap(frame)
+                            }
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+                // Some cloud-backed or unsupported media providers cannot supply preview frames.
+            } finally {
+                try { retriever.release() } catch (_: Exception) { }
+            }
         }
     }
 
@@ -403,15 +456,18 @@ class MainActivity : Activity() {
                 }
             }
             val frames = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            longArrayOf(0L, 2_000_000L, 5_000_000L, 9_000_000L).forEach { time ->
+            val thumbnailViews = mutableListOf<ImageView>()
+            repeat(4) {
                 val thumb = ImageView(this).apply {
                     scaleType = ImageView.ScaleType.CENTER_CROP
                     setBackgroundColor(Color.rgb(22, 26, 32))
-                    thumbnailFor(uri, time)?.let { setImageBitmap(it) }
+                    contentDescription = "Video thumbnail"
                 }
+                thumbnailViews.add(thumb)
                 frames.addView(thumb, LinearLayout.LayoutParams(dp(62), dp(66)).apply { rightMargin = dp(2) })
             }
             clipColumn.addView(frames)
+            loadClipThumbnails(uri, thumbnailViews)
             clipColumn.addView(makeText("CLIP ${index + 1}", 11f, Color.WHITE).apply {
                 setTypeface(null, android.graphics.Typeface.BOLD)
                 setPadding(0, dp(4), 0, 0)
@@ -676,6 +732,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         handler.removeCallbacks(ticker)
+        thumbnailExecutor.shutdownNow()
         player?.release()
         player = null
         super.onDestroy()
