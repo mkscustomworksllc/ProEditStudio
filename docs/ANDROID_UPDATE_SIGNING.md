@@ -1,6 +1,6 @@
 # ProEditStudio Android update signing
 
-Android only accepts an in-place APK update when the new APK has the same application ID and is signed with the same signing certificate as the installed app. The app keeps the ID `com.mkscustomworks.proeditstudio`; the Gradle version code is incremented for each release.
+Android only accepts an in-place APK update when the new APK has the same application ID and is signed with the same signing certificate as the installed app. The app keeps the ID `com.mkscustomworks.proeditstudio`; the CI workflow automatically assigns a higher version code from the GitHub Actions run number on every build.
 
 ## One-time signing key
 
