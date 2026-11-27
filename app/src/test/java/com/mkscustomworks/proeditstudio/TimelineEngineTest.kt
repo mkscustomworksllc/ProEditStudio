@@ -174,6 +174,20 @@ class TimelineEngineTest {
         assertEquals(1_500L, result.markers.single().positionMs)
     }
 
+    @Test fun audioVolumeKeyframesAreInterpolatedInTimelinePlanner() {
+        val audio = AudioClip(
+            sourceUri = "content://audio/automation",
+            sourceDurationMs = 4_000L,
+            volume = 1f,
+            volumeKeyframes = listOf(Keyframe(0L, 0f), Keyframe(2_000L, 1f))
+        )
+        val project = TimelineEngine.addAudio(EditorProject(), audio)
+        val midpoint = TimelineRenderPlanner.at(project, 1_000L).audio.single()
+        assertEquals(0.5f, midpoint.gain, 0.001f)
+        val end = TimelineRenderPlanner.at(project, 2_000L).audio.single()
+        assertEquals(1f, end.gain, 0.001f)
+    }
+
     @Test fun audioSplitAndDuplicatePreserveSourceContinuity() {
         val audio = AudioClip(sourceUri = "content://audio/music", sourceDurationMs = 8_000L, timelineStartMs = 1_000L)
         val base = TimelineEngine.addAudio(EditorProject(), audio)
