@@ -90,6 +90,24 @@ data class VideoClip(
             return timelineDuration.toLong().coerceAtLeast(1L)
         }
 
+    /** Converts a clip-local source offset into timeline milliseconds using the same speed curve. */
+    fun timelineOffsetForSourceOffset(sourceOffsetMs: Long): Long {
+        val target = sourceOffsetMs.coerceIn(0L, sourceLengthMs)
+        val boundaries = speedPoints.map { it.timeMs }.filter { it > 0L && it < sourceLengthMs }.distinct().sorted()
+        var sourceCursor = 0L
+        var timelineCursor = 0.0
+        for (boundary in boundaries + sourceLengthMs) {
+            if (target <= boundary) {
+                val speed = speedAtSourceOffset(sourceCursor).toDouble()
+                return (timelineCursor + (target - sourceCursor).coerceAtLeast(0L) / speed).toLong()
+                    .coerceIn(0L, timelineLengthMs)
+            }
+            timelineCursor += (boundary - sourceCursor).coerceAtLeast(0L) / speedAtSourceOffset(sourceCursor).toDouble()
+            sourceCursor = boundary
+        }
+        return timelineLengthMs
+    }
+
     /** Converts a clip-local timeline offset into a clip-local source offset. */
     fun sourceOffsetForTimelineOffset(timelineOffsetMs: Long): Long {
         val target = timelineOffsetMs.coerceIn(0L, timelineLengthMs)
