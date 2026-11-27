@@ -117,6 +117,7 @@ private data class EditClip(
 }
 
 private data class EditorSnapshot(
+    val project: EditorProject,
     val clips: List<EditClip>,
     val audioUris: List<String>,
     val audioVolumes: List<Float>,
@@ -218,6 +219,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun captureEditorSnapshot() = EditorSnapshot(
+        project = editorProject,
         clips = clipState.toList(),
         audioUris = audioTrackUris.toList(),
         audioVolumes = audioTrackVolumes.toList(),
@@ -236,6 +238,8 @@ class MainActivity : ComponentActivity() {
     )
 
     private fun applyEditorSnapshot(snapshot: EditorSnapshot) {
+        editorProject = snapshot.project
+        projectHistory = ProjectHistory(editorProject)
         clipState.clear()
         clipState.addAll(snapshot.clips)
         audioTrackUris.clear()
