@@ -204,6 +204,21 @@ class TimelineEngineTest {
         assertFalse(project.videoTracks.flatten().single().reverse)
     }
 
+    @Test fun transformKeyframesAreAuthoredAndInterpolatedForAllProperties() {
+        val clip = VideoClip(sourceUri = "content://video/transform", sourceDurationMs = 4_000L)
+        val base = TimelineEngine.appendVideo(EditorProject(), clip)
+        val first = TimelineEngine.setVideoTransformKeyframe(base, clip.id, 0L,
+            Transform2D(x = -0.5f, y = 0f, scaleX = 1f, scaleY = 1f, rotationDegrees = 0f, opacity = 0.2f))
+        val second = TimelineEngine.setVideoTransformKeyframe(first, clip.id, 2_000L,
+            Transform2D(x = 0.5f, y = 1f, scaleX = 2f, scaleY = 2f, rotationDegrees = 90f, opacity = 1f))
+        val frame = TimelineRenderPlanner.at(second, 1_000L).video.single()
+        assertEquals(0f, frame.transform.x, 0.001f)
+        assertEquals(0.5f, frame.transform.y, 0.001f)
+        assertEquals(1.5f, frame.transform.scaleX, 0.001f)
+        assertEquals(45f, frame.transform.rotationDegrees, 0.001f)
+        assertEquals(0.6f, frame.opacity, 0.001f)
+    }
+
     @Test fun renderPlannerFindsIndependentlyTimedLayersAcrossTracks() {
         val baseVideo = VideoClip(sourceUri = "content://video/base", sourceDurationMs = 8_000L)
         val pip = VideoClip(sourceUri = "content://video/pip", sourceDurationMs = 3_000L, timelineStartMs = 2_000L)
