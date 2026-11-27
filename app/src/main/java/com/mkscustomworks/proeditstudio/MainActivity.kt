@@ -647,6 +647,7 @@ class MainActivity : Activity() {
             .setItems(choices) { _, which ->
                 val choice = choices[which]
                 if (choice == "None") transitionTypes.remove(boundary) else transitionTypes[boundary] = "Fade"
+                saveLastProject()
                 transitionFadeBoundary = -1
                 playerView.animate().cancel()
                 playerView.alpha = 1f
@@ -1070,13 +1071,13 @@ class MainActivity : Activity() {
             Toast.makeText(this, "Place the playhead inside the clip, away from its edges, then split.", Toast.LENGTH_LONG).show()
             return
         }
-        val shiftedTransitions = transitionTypes.toMap()
-        transitionTypes.clear()
-        shiftedTransitions.forEach { (boundary, type) -> transitionTypes[if (boundary >= i) boundary + 1 else boundary] = type }
         val uri = clipUris[i]
         val leftDuration = splitAt - start
         val rightDuration = end - splitAt
         if (leftDuration < 100L || rightDuration < 100L) return
+        val shiftedTransitions = transitionTypes.toMap()
+        transitionTypes.clear()
+        shiftedTransitions.forEach { (boundary, type) -> transitionTypes[if (boundary >= i) boundary + 1 else boundary] = type }
         clipEndMs[i] = splitAt
         clipUris.add(i + 1, uri)
         clipStartMs.add(i + 1, splitAt)
@@ -1091,6 +1092,16 @@ class MainActivity : Activity() {
     private fun deleteSelectedClip() {
         if (clipUris.size <= 1) { Toast.makeText(this, "A project must contain at least one video clip.", Toast.LENGTH_SHORT).show(); return }
         val i = selectedClipIndex
+        val oldTransitions = transitionTypes.toMap()
+        transitionTypes.clear()
+        oldTransitions.forEach { (boundary, type) ->
+            when {
+                boundary == i && i > 0 -> transitionTypes[i - 1] = type
+                boundary == i - 1 -> Unit
+                boundary > i -> transitionTypes[boundary - 1] = type
+                else -> transitionTypes[boundary] = type
+            }
+        }
         clipUris.removeAt(i); clipStartMs.removeAt(i); clipEndMs.removeAt(i); clipSourceDurationMs.removeAt(i)
         selectedClipIndex = i.coerceAtMost(clipUris.lastIndex)
         commitEdit(); rebuildPlaylist()
