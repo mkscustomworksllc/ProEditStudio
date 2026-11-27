@@ -189,7 +189,7 @@ class MainActivity : Activity() {
             root.addView(makeButton("↻  Resume last project") { restoreLastProject() }, matchWidth().apply { topMargin = dp(8) })
         }
         root.addView(makeText("Current tools", 17f).apply { setPadding(0, dp(28), 0, dp(8)) })
-        root.addView(makeText("• Video preview and playback\n• Timeline scrubbing\n• Set trim start and end\n• Export trimmed MP4 to your gallery\n\nMore editing tools will be added in later builds.", 14f, Color.rgb(190, 198, 210)))
+        root.addView(makeText("• Multiple video clips on one timeline\n• Per-clip trim, split, delete and reorder\n• Undo and redo editing history\n• Automatically saved local projects\n• MP4 export with each clip's edits applied", 14f, Color.rgb(190, 198, 210)))
     }
 
     private fun matchWidth(): LinearLayout.LayoutParams =
@@ -591,10 +591,10 @@ class MainActivity : Activity() {
         exo.setMediaItems(buildClippedMediaItems())
         exo.prepare()
         exo.seekToDefaultPosition(selectedClipIndex.coerceIn(0, (clipUris.size - 1).coerceAtLeast(0)))
-        selectedUri = clipUris.firstOrNull()
+        selectedUri = clipUris.getOrNull(selectedClipIndex) ?: clipUris.firstOrNull()
         durationMs = 0L
-        trimStartMs = 0L
-        trimEndMs = 0L
+        trimStartMs = clipStartMs.getOrNull(selectedClipIndex) ?: 0L
+        trimEndMs = clipEndMs.getOrNull(selectedClipIndex) ?: 0L
         refreshClipList()
     }
 
@@ -941,8 +941,8 @@ class MainActivity : Activity() {
                 ends.add(item.optLong("end", -1L)); durations.add(item.optLong("duration", -1L))
             }
             if (uris.isEmpty()) return
-            overlayText = project.optString("overlayText", "")
             openEditor(uris)
+            overlayText = project.optString("overlayText", "")
             clipStartMs.clear(); clipStartMs.addAll(starts)
             clipEndMs.clear(); clipEndMs.addAll(ends)
             clipSourceDurationMs.clear(); clipSourceDurationMs.addAll(durations)
