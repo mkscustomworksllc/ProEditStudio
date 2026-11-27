@@ -515,7 +515,29 @@ class MainActivity : ComponentActivity() {
             }
         }
         val exo = remember { ExoPlayer.Builder(context).build().also { player = it } }
-        DisposableEffect(exo) { onDispose { exo.release(); if (player === exo) player = null } }
+        val audioPlayers = remember { mutableStateListOf<ExoPlayer>() }
+        LaunchedEffect(audioTrackUris.toList()) {
+            audioPlayers.forEach { it.release() }
+            audioPlayers.clear()
+            audioTrackUris.forEach { uri ->
+                try {
+                    val audioPlayer = ExoPlayer.Builder(context).build()
+                    audioPlayer.setMediaItem(MediaItem.fromUri(Uri.parse(uri)))
+                    audioPlayer.repeatMode = Player.REPEAT_MODE_ONE
+                    audioPlayer.volume = 1f
+                    audioPlayer.prepare()
+                    audioPlayers.add(audioPlayer)
+                } catch (_: Exception) { }
+            }
+        }
+        DisposableEffect(exo) {
+            onDispose {
+                audioPlayers.forEach { it.release() }
+                audioPlayers.clear()
+                exo.release()
+                if (player === exo) player = null
+            }
+        }
         LaunchedEffect(clipState.size) { if (clipState.isNotEmpty() && exo.mediaItemCount == 0) rebuildPlaylist() }
         var isPlaying by remember { mutableStateOf(false) }
         var playhead by remember { mutableLongStateOf(0L) }
@@ -536,6 +558,17 @@ class MainActivity : ComponentActivity() {
         LaunchedEffect(exo) {
             while (true) {
                 isPlaying = exo.isPlaying
+                audioPlayers.forEach { audioPlayer ->
+                    if (exo.isPlaying) {
+                        val target = playhead.coerceAtLeast(0L)
+                        if (!audioPlayer.isPlaying || kotlin.math.abs(audioPlayer.currentPosition - target) > 350L) {
+                            audioPlayer.seekTo(target)
+                        }
+                        if (!audioPlayer.isPlaying) audioPlayer.play()
+                    } else if (audioPlayer.isPlaying) {
+                        audioPlayer.pause()
+                    }
+                }
                 val index = exo.currentMediaItemIndex
                 playhead = if (index in clipState.indices) {
                     if (selectedClip != index) selectedClip = index
