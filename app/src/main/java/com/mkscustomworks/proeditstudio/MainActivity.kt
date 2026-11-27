@@ -48,6 +48,7 @@ import java.io.FileInputStream
 import java.io.OutputStream
 import java.util.Locale
 
+@UnstableApi
 class MainActivity : Activity() {
     private lateinit var root: LinearLayout
     private lateinit var playerView: PlayerView
