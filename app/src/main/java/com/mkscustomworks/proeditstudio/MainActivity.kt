@@ -576,7 +576,7 @@ class MainActivity : Activity() {
         val exo = player ?: return
         transitionTypes.clear()
         transitionFadeBoundary = -1
-        exo.setMediaItems(clipUris.map { MediaItem.fromUri(it) })
+        exo.setMediaItems(buildClippedMediaItems())
         exo.prepare()
         exo.seekToDefaultPosition(0)
         selectedUri = clipUris.firstOrNull()
@@ -653,31 +653,38 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun syncTrimControls() {
-        if (durationMs <= 0L) return
+    private fun syncTrimControls() = syncSelectedTrimUi()
+
+    private fun syncSelectedTrimUi() {
+        if (selectedClipIndex !in clipUris.indices || !::trimStartSeek.isInitialized || !::trimEndSeek.isInitialized) return
+        val sourceDuration = clipSourceDurationMs.getOrNull(selectedClipIndex)?.takeIf { it > 0L } ?: durationMs
+        if (sourceDuration <= 0L) return
+        trimStartMs = clipStartMs.getOrNull(selectedClipIndex) ?: 0L
+        trimEndMs = clipEndMs.getOrNull(selectedClipIndex)?.takeIf { it > 0L } ?: sourceDuration
         isChangingTrim = true
-        trimStartSeek.progress = ((trimStartMs.toDouble() / durationMs) * 1000).toInt().coerceIn(0, 1000)
-        trimEndSeek.progress = ((trimEndMs.toDouble() / durationMs) * 1000).toInt().coerceIn(0, 1000)
+        trimStartSeek.isEnabled = true; trimEndSeek.isEnabled = true
+        trimStartSeek.progress = ((trimStartMs.toDouble() / sourceDuration) * 1000).toInt().coerceIn(0, 1000)
+        trimEndSeek.progress = ((trimEndMs.toDouble() / sourceDuration) * 1000).toInt().coerceIn(0, 1000)
         refreshTrimLabel()
         isChangingTrim = false
         trimStartSeek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onStartTrackingTouch(seekBar: SeekBar?) {}
-            override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {
+                val next = sourceDuration * trimStartSeek.progress / 1000L
+                if (next < trimEndMs - 250L) { clipStartMs[selectedClipIndex] = next; commitEdit(); rebuildPlaylist() }
+            }
             override fun onProgressChanged(seekBar: SeekBar?, value: Int, fromUser: Boolean) {
-                if (!fromUser || isChangingTrim) return
-                val next = (durationMs * value / 1000.0).toLong()
-                if (next < trimEndMs - 500) { trimStartMs = next; player?.seekTo(next); syncTrimControls() }
-                else Toast.makeText(this@MainActivity, "In point must be before out point.", Toast.LENGTH_SHORT).show()
+                if (fromUser && !isChangingTrim) { val next = sourceDuration * value / 1000L; if (next < trimEndMs - 250L) { trimStartMs = next; refreshTrimLabel() } }
             }
         })
         trimEndSeek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onStartTrackingTouch(seekBar: SeekBar?) {}
-            override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {
+                val next = sourceDuration * trimEndSeek.progress / 1000L
+                if (next > trimStartMs + 250L) { clipEndMs[selectedClipIndex] = next; commitEdit(); rebuildPlaylist() }
+            }
             override fun onProgressChanged(seekBar: SeekBar?, value: Int, fromUser: Boolean) {
-                if (!fromUser || isChangingTrim) return
-                val next = (durationMs * value / 1000.0).toLong()
-                if (next > trimStartMs + 500) { trimEndMs = next; player?.seekTo(next); syncTrimControls() }
-                else Toast.makeText(this@MainActivity, "Out point must be after in point.", Toast.LENGTH_SHORT).show()
+                if (fromUser && !isChangingTrim) { val next = sourceDuration * value / 1000L; if (next > trimStartMs + 250L) { trimEndMs = next; refreshTrimLabel() } }
             }
         })
     }
@@ -732,33 +739,19 @@ class MainActivity : Activity() {
     }
 
     private fun setTrimStart() {
-        if (clipUris.size > 1) {
-            Toast.makeText(this, "Trim individual clips is coming next. Multi-clip export currently uses each full clip.", Toast.LENGTH_LONG).show()
-            return
-        }
-        val position = player?.currentPosition ?: 0L
-        if (durationMs <= 0) return
-        if (position >= trimEndMs) {
-            Toast.makeText(this, "Start must be before the end point.", Toast.LENGTH_SHORT).show()
-            return
-        }
-        trimStartMs = position
-        syncTrimControls()
+        if (selectedClipIndex !in clipUris.indices) return
+        val position = clipStartMs[selectedClipIndex] + (player?.currentPosition ?: 0L)
+        if (position >= trimEndMs) { Toast.makeText(this, "Start must be before the end point.", Toast.LENGTH_SHORT).show(); return }
+        clipStartMs[selectedClipIndex] = position
+        commitEdit(); rebuildPlaylist()
     }
 
     private fun setTrimEnd() {
-        if (clipUris.size > 1) {
-            Toast.makeText(this, "Trim individual clips is coming next. Multi-clip export currently uses each full clip.", Toast.LENGTH_LONG).show()
-            return
-        }
-        val position = player?.currentPosition ?: 0L
-        if (durationMs <= 0) return
-        if (position <= trimStartMs) {
-            Toast.makeText(this, "End must be after the start point.", Toast.LENGTH_SHORT).show()
-            return
-        }
-        trimEndMs = position
-        syncTrimControls()
+        if (selectedClipIndex !in clipUris.indices) return
+        val position = clipStartMs[selectedClipIndex] + (player?.currentPosition ?: 0L)
+        if (position <= trimStartMs) { Toast.makeText(this, "End must be after the start point.", Toast.LENGTH_SHORT).show(); return }
+        clipEndMs[selectedClipIndex] = position
+        commitEdit(); rebuildPlaylist()
     }
 
     private fun refreshTrimLabel() {
@@ -839,6 +832,109 @@ class MainActivity : Activity() {
             exportButton.isEnabled = true
             progress.visibility = View.GONE
             statusLabel.text = "Couldn't start export: ${e.message}"
+        }
+    }
+
+
+    private fun buildClippedMediaItems(): List<MediaItem> = clipUris.mapIndexed { index, uri ->
+        val start = clipStartMs.getOrNull(index) ?: 0L
+        val end = clipEndMs.getOrNull(index) ?: -1L
+        if (end > start) {
+            val clipping = MediaItem.ClippingConfiguration.Builder().setStartPositionMs(start).setEndPositionMs(end).build()
+            MediaItem.Builder().setUri(uri).setClippingConfiguration(clipping).build()
+        } else MediaItem.fromUri(uri)
+    }
+
+    private fun snapshotEdits() = EditSnapshot(clipUris.toList(), clipStartMs.toList(), clipEndMs.toList(), clipSourceDurationMs.toList(), selectedClipIndex)
+
+    private fun commitEdit() {
+        undoHistory.addLast(snapshotEdits())
+        while (undoHistory.size > 100) undoHistory.removeFirst()
+        redoHistory.clear()
+        saveLastProject()
+        if (::clipListPanel.isInitialized) refreshClipList()
+    }
+
+    private fun restoreEditSnapshot(snapshot: EditSnapshot) {
+        clipUris.clear(); clipUris.addAll(snapshot.uris)
+        clipStartMs.clear(); clipStartMs.addAll(snapshot.starts)
+        clipEndMs.clear(); clipEndMs.addAll(snapshot.ends)
+        clipSourceDurationMs.clear(); clipSourceDurationMs.addAll(snapshot.durations)
+        selectedClipIndex = snapshot.selected.coerceIn(0, (clipUris.size - 1).coerceAtLeast(0))
+        rebuildPlaylist()
+    }
+
+    private fun undoEdit() {
+        if (undoHistory.isEmpty()) { Toast.makeText(this, "Nothing to undo yet.", Toast.LENGTH_SHORT).show(); return }
+        redoHistory.addLast(snapshotEdits())
+        restoreEditSnapshot(undoHistory.removeLast())
+    }
+
+    private fun redoEdit() {
+        if (redoHistory.isEmpty()) { Toast.makeText(this, "Nothing to redo.", Toast.LENGTH_SHORT).show(); return }
+        undoHistory.addLast(snapshotEdits())
+        restoreEditSnapshot(redoHistory.removeLast())
+    }
+
+    private fun splitSelectedClip() {
+        val i = selectedClipIndex
+        if (i !in clipUris.indices) return
+        val splitAt = clipStartMs[i] + (player?.currentPosition ?: 0L)
+        val end = clipEndMs[i]
+        if (splitAt <= clipStartMs[i] + 250L || end <= 0L || splitAt >= end - 250L) {
+            Toast.makeText(this, "Move the playhead inside the selected clip before splitting.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val uri = clipUris[i]
+        val sourceDuration = clipSourceDurationMs[i]
+        clipEndMs[i] = splitAt
+        clipUris.add(i + 1, uri); clipStartMs.add(i + 1, splitAt)
+        clipEndMs.add(i + 1, end); clipSourceDurationMs.add(i + 1, sourceDuration)
+        selectedClipIndex = i + 1
+        commitEdit(); rebuildPlaylist()
+        Toast.makeText(this, "Clip split into two independently editable pieces.", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun deleteSelectedClip() {
+        if (clipUris.size <= 1) { Toast.makeText(this, "A project must contain at least one video clip.", Toast.LENGTH_SHORT).show(); return }
+        val i = selectedClipIndex
+        clipUris.removeAt(i); clipStartMs.removeAt(i); clipEndMs.removeAt(i); clipSourceDurationMs.removeAt(i)
+        selectedClipIndex = i.coerceAtMost(clipUris.lastIndex)
+        commitEdit(); rebuildPlaylist()
+    }
+
+    private fun saveLastProject() {
+        if (clipUris.isEmpty()) return
+        val project = JSONObject().put("version", 1).put("selected", selectedClipIndex).put("overlayText", overlayText)
+        val clips = JSONArray()
+        clipUris.indices.forEach { i ->
+            clips.put(JSONObject().put("uri", clipUris[i].toString()).put("start", clipStartMs.getOrNull(i) ?: 0L)
+                .put("end", clipEndMs.getOrNull(i) ?: -1L).put("duration", clipSourceDurationMs.getOrNull(i) ?: -1L))
+        }
+        project.put("clips", clips)
+        getSharedPreferences("editor_projects", MODE_PRIVATE).edit().putString("last_project", project.toString()).apply()
+    }
+
+    private fun restoreLastProject() {
+        try {
+            val project = JSONObject(getSharedPreferences("editor_projects", MODE_PRIVATE).getString("last_project", null) ?: return)
+            val clips = project.getJSONArray("clips")
+            val uris = mutableListOf<Uri>(); val starts = mutableListOf<Long>(); val ends = mutableListOf<Long>(); val durations = mutableListOf<Long>()
+            for (i in 0 until clips.length()) {
+                val item = clips.getJSONObject(i)
+                uris.add(Uri.parse(item.getString("uri"))); starts.add(item.optLong("start", 0L))
+                ends.add(item.optLong("end", -1L)); durations.add(item.optLong("duration", -1L))
+            }
+            if (uris.isEmpty()) return
+            overlayText = project.optString("overlayText", "")
+            openEditor(uris)
+            clipStartMs.clear(); clipStartMs.addAll(starts)
+            clipEndMs.clear(); clipEndMs.addAll(ends)
+            clipSourceDurationMs.clear(); clipSourceDurationMs.addAll(durations)
+            selectedClipIndex = project.optInt("selected", 0).coerceIn(0, uris.lastIndex)
+            player?.let { it.setMediaItems(buildClippedMediaItems()); it.prepare() }
+        } catch (error: Exception) {
+            Toast.makeText(this, "Couldn't reopen saved project: " + error.message, Toast.LENGTH_LONG).show()
         }
     }
 
