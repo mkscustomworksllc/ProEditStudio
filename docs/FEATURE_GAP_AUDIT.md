@@ -1,6 +1,6 @@
 # ProEditStudio vs. CapCut — implementation audit
 
-Audit basis: source at `capcut-class-rebuild`, commit `ff96023a16a4d7fdd6ab3b5c7fc52d2da5fdd308` (2026-11-27). This is a source-code audit, not a physical-device usability test. A successful Gradle build is not evidence of feature parity.
+Audit basis: source at `capcut-class-rebuild`, current implementation as of 2026-11-27. This is a source-code audit, not a physical-device usability test. The latest incremental work adds constant per-clip speed (0.25x–4x) to preview/export, speed-aware timeline duration, trim sliders with apply/set-boundary actions, and export aspect-ratio presets. These are not full CapCut parity. A successful Gradle build is not evidence of feature parity.
 
 ## Executive result
 
@@ -25,13 +25,13 @@ Legend: **Working (basic)** = directly implemented in the active screen/code; **
 | Thumbnail filmstrips | Partial; one frame per clip card | Cached frame strips at timeline zoom level |
 | Audio waveforms | Missing | Local waveform generation/cache |
 | Drag clip reposition/reorder | Missing; move-left/right buttons only | Gesture-based drag, snapping, collision/ripple behavior |
-| Trim handles on timeline | Missing; two separate sliders | Direct draggable in/out handles and frame-accurate feedback |
+| Trim handles on timeline | Partial; trim start/end sliders and set-boundary-at-playhead actions | Direct draggable in/out handles, snapping and frame-accurate feedback |
 | Split at playhead | Working (basic) | Frame accuracy, snapping, multi-track split behavior |
 | Duplicate/delete/undo/redo | Working (basic) for video clip list only | All edit operations and tracks in one undo history |
 | Ripple delete / insert / append | Missing or incomplete | Explicit ripple/insert semantics |
-| Speed and speed ramps | Model only | UI, time remapping, preview and export |
+| Constant clip speed | Working (basic); 0.25x–4x presets affect selected-clip preview and export; persisted | Expand range and add pitch handling, per-clip speed ramp curve and frame-accurate retiming |\n| Speed ramps | Missing in active editor | Curve editor, preset curves, interpolation and preview/export parity |
 | Crop, rotate, flip, scale, position | Model only | Transform panel and renderer parity |
-| Aspect ratios / canvas background | Model only | Canvas presets and live preview |
+| Aspect ratios | Partial; Original, 16:9, 9:16, 1:1, 4:5 and 4:3 export center-crop presets; persisted | Live preview framing, fit/fill modes, custom ratios and background controls |\n| Canvas background | Missing | Color/blur/image background with preview/export parity |
 | Clip volume and mute | Model only | Per-clip audio controls and mixed preview/export |
 | Text overlays | Partial; one global single-line text field | Multiple layers, duration, style, transform, animation and preview |
 | Image/sticker overlays | Model only | Layer import, positioning, duration and z-order |
@@ -45,7 +45,7 @@ Legend: **Working (basic)** = directly implemented in the active screen/code; **
 | Device safe areas | Implemented via safeDrawingPadding | Verify on gesture and 3-button navigation devices |
 | Responsive editing layout | Missing; vertically scrolling page | Portrait-first editor layout with reachable fixed controls and tablet adaptation |
 
-## Immediate correctness issues found
+## Current incremental implementation (2026-11-27)\n\n- Per-clip constant speed is now stored with the active clip record, restored from local preferences, reflected in preview playback, and applied to export using Media3 `EditedMediaItem.Builder.setSpeed`. Timeline duration and seeking account for the selected clip speed. This is not a speed curve and the current speed range is deliberately limited to 0.25x–4x.\n- Trim controls now include start/end sliders, Apply Trim, Set Start Here and Set End Here. These are functional controls but are not direct timeline drag handles.\n- Canvas presets are saved locally and applied as a center crop in export. The preview does not yet mirror the selected canvas framing, so canvas work is not considered complete.\n\n## Immediate correctness issues found
 
 1. **The active editor is not backed by the project model.** `MainActivity` maintains a separate `EditClip` list. The richer `EditorProject` / `ProjectHistory` structures are unused. This creates two competing representations and means most declared model capabilities are inert.
 2. **The music picker is not a preview audio track.** The selected local URI is included in the export composition, but there is no separate audio player/mixer in the preview, no waveform, no trim/volume/fade controls, and no multi-track audio editing.
