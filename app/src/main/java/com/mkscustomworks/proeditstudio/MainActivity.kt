@@ -1255,7 +1255,7 @@ class MainActivity : ComponentActivity() {
 
         val compositorSettings = object : androidx.media3.common.VideoCompositorSettings {
             override fun getOutputSize(inputSizes: MutableList<android.util.Size>): android.util.Size {
-                val baseIndex = visualInputs.indexOfLast { it.videoClip?.let { clip -> it.trackIndex == 0 } == true }
+                val baseIndex = visualInputs.indexOfLast { input -> input.videoClip != null && input.trackIndex == 0 }
                 val source = inputSizes.getOrNull(baseIndex) ?: inputSizes.lastOrNull()
                     ?: android.util.Size(exportHeight * 16 / 9, exportHeight)
                 val ratio = when (canvasRatio) {
