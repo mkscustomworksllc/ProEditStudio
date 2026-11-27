@@ -94,6 +94,17 @@ class TimelineEngineTest {
         assertEquals(7_500L, clip.sourceOffsetForTimelineOffset(5_000L))
     }
 
+    @Test fun speedCurveEvaluationChangesAtAuthoredSourceTime() {
+        val clip = VideoClip(
+            sourceUri = "content://video/live-ramp",
+            sourceDurationMs = 10_000L,
+            speedPoints = listOf(SpeedPoint(0L, 1f), SpeedPoint(5_000L, 2.5f))
+        )
+        assertEquals(1f, clip.speedAtSourceOffset(4_999L), 0.001f)
+        assertEquals(2.5f, clip.speedAtSourceOffset(5_000L), 0.001f)
+        assertEquals(2.5f, clip.speedAtSourceOffset(9_000L), 0.001f)
+    }
+
     @Test fun projectHistoryUndoesAndRedoesTimelineEdits() {
         val initial = EditorProject()
         val history = ProjectHistory(initial)
