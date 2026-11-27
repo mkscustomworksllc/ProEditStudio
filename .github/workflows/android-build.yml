@@ -5,6 +5,10 @@ on:
   push:
     branches: [ "main", "capcut-class-rebuild" ]
 
+concurrency:
+  group: android-apk-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
