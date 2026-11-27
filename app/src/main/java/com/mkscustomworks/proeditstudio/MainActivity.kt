@@ -108,6 +108,7 @@ class MainActivity : ComponentActivity() {
     private var exporting by mutableStateOf(false)
     private var exportProgress by mutableStateOf(0f)
     private var overlayText by mutableStateOf("")
+    private var canvasRatio by mutableStateOf("Original")
     private var audioTrackUri by mutableStateOf<String?>(null)
     private var player: ExoPlayer? = null
 
@@ -314,12 +315,14 @@ class MainActivity : ComponentActivity() {
         getSharedPreferences("proeditstudio_project", MODE_PRIVATE).edit()
             .putString("clips", json.toString())
             .putString("audio_uri", audioTrackUri)
+            .putString("canvas_ratio", canvasRatio)
             .apply()
     }
 
     private fun restoreProject() {
         val preferences = getSharedPreferences("proeditstudio_project", MODE_PRIVATE)
         audioTrackUri = preferences.getString("audio_uri", null)
+        canvasRatio = preferences.getString("canvas_ratio", "Original") ?: "Original"
         val raw = preferences.getString("clips", null) ?: return
         try {
             val json = JSONArray(raw)
@@ -354,6 +357,17 @@ class MainActivity : ComponentActivity() {
             // Normalize large source videos before encoding. Qualcomm mobile encoders commonly
             // reject 8K HEVC configurations; a 1080-line output keeps exports broadly compatible.
             videoEffects.add(androidx.media3.effect.Presentation.createForHeight(1080))
+            val ratio = when (canvasRatio) {
+                "16:9" -> 16f / 9f
+                "9:16" -> 9f / 16f
+                "1:1" -> 1f
+                "4:5" -> 4f / 5f
+                "4:3" -> 4f / 3f
+                else -> 0f
+            }
+            if (ratio > 0f) videoEffects.add(androidx.media3.effect.Presentation.createForAspectRatio(
+                ratio, androidx.media3.effect.Presentation.LAYOUT_SCALE_TO_FIT_WITH_CROP
+            ))
             if (overlayText.isNotBlank()) {
                 val styled = android.text.SpannableString(overlayText)
                 styled.setSpan(android.text.style.ForegroundColorSpan(android.graphics.Color.WHITE), 0, styled.length, android.text.SpannableString.SPAN_EXCLUSIVE_EXCLUSIVE)
@@ -653,8 +667,19 @@ class MainActivity : ComponentActivity() {
                     }
                     "Adjust" -> Text("Color adjustment controls are not connected yet", color = Color(0xFF9BA3AF), fontSize = 11.sp,
                         modifier = Modifier.padding(14.dp))
-                    "Canvas" -> Text("Aspect ratio controls are not connected yet", color = Color(0xFF9BA3AF), fontSize = 11.sp,
-                        modifier = Modifier.padding(14.dp))
+                    "Canvas" -> Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
+                        Text("Canvas aspect ratio  ·  $canvasRatio", color = Color.White, fontSize = 12.sp)
+                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                            listOf("Original", "16:9", "9:16", "1:1", "4:5", "4:3").forEach { ratioName ->
+                                ToolAction(ratioName, true) {
+                                    canvasRatio = ratioName
+                                    saveProject()
+                                    status = "Canvas set to $ratioName · applied on export"
+                                }
+                            }
+                        }
+                        Text("Aspect ratio is applied during export with center crop. Preview canvas framing and background controls are still pending.", color = Color(0xFF8993A1), fontSize = 10.sp)
+                    }
                 }
                 Text(status, color = Color(0xFF9299A5), fontSize = 10.sp,
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 5.dp))
