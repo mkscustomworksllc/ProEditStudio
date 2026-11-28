@@ -2024,7 +2024,7 @@ class MainActivity : ComponentActivity() {
                 }
                 editorProject.videoTracks.forEachIndexed { trackIndex, track ->
                     TimelineLane(
-                        context, timelineScrollState, lanePixelsPerSecond, laneDensity, total, playhead,
+                        context, timelineScrollState, lanePixelsPerSecond, laneDensity, total, playhead, selectedLaneClipId,
                         "V${trackIndex + 1}", if (trackIndex == 0) Color(0xFF4FA8F5) else Color(0xFFB69AF0),
                         track.sortedBy { it.timelineStartMs }.map { clip ->
                             Triple(clip.timelineStartMs, clip.timelineLengthMs, "${clip.id}|${clip.sourceUri.substringAfterLast('/').take(12)}|${clip.sourceUri}|${clip.sourceInMs}|${clip.sourceOutMs}")
@@ -2884,14 +2884,15 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    @               @Composable
-                fun TimelineLane(
+    @Composable
+    private fun TimelineLane(
                     context: android.content.Context,
                     timelineScrollState: androidx.compose.foundation.ScrollState,
                     lanePixelsPerSecond: Float,
                     laneDensity: androidx.compose.ui.unit.Density,
                     total: Long,
                     playhead: Long,
+                    selectedLaneClipId: String?,
                     label: String,
                     tint: Color,
                     blocks: List<Triple<Long, Long, String>>,
