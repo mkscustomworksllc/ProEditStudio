@@ -1537,9 +1537,24 @@ class MainActivity : ComponentActivity() {
         exporting = true
         status = "Preparing export…"
         exportProgress = 0f
+        val requestedVideoBitrate = if (exportHeight >= 1080) 8_000_000 else 5_000_000
         val transformer = Transformer.Builder(this)
-            // H.264 is much more widely supported by Android hardware encoders than 8K HEVC.
+            // Force a sane mobile H.264 bitrate. Device encoders can reject Media3's
+            // resolution-derived default (some devices report values above 100 Mbps).
             .setVideoMimeType(androidx.media3.common.MimeTypes.VIDEO_H264)
+            .setAudioMimeType(androidx.media3.common.MimeTypes.AUDIO_AAC)
+            .setPortraitEncodingEnabled(true)
+            .setEncoderFactory(
+                androidx.media3.transformer.DefaultEncoderFactory.Builder(this)
+                    .setRequestedVideoEncoderSettings(
+                        androidx.media3.transformer.VideoEncoderSettings.Builder()
+                            .setBitrate(requestedVideoBitrate)
+                            .build()
+                    )
+                    .setEnableFallback(true)
+                    .setEnableFormatFallback(true)
+                    .build()
+            )
             .addListener(object : Transformer.Listener {
             override fun onCompleted(composition: Composition, exportResult: ExportResult) {
                 runOnUiThread {
