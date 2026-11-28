@@ -38,6 +38,16 @@ data class TimelineFrame(
     val overlays: List<OverlayLayerFrame>
 )
 
+
+data class AudioGainSegment(
+    val timelineOffsetMs: Long,
+    val sourceInMs: Long,
+    val sourceOutMs: Long,
+    val gain: Float
+) {
+    val durationMs: Long get() = (sourceOutMs - sourceInMs).coerceAtLeast(0L)
+}
+
 object TimelineRenderPlanner {
     fun at(project: EditorProject, positionMs: Long): TimelineFrame {
         val time = positionMs.coerceIn(0L, max(project.durationMs, 0L))
@@ -149,6 +159,36 @@ object TimelineRenderPlanner {
             else OverlayLayerFrame(layer, evaluate(layer.opacityKeyframes, local, layer.transform.opacity).coerceIn(0f, 1f))
         }
         return TimelineFrame(time, video.sortedBy { it.trackIndex }, audio, text, overlays)
+    }
+
+
+    /**
+     * Builds bounded constant-gain slices for Media3 export. Media3's stock GainProcessor accepts
+     * fades but not arbitrary keyframe curves, so short slices approximate the same envelope the
+     * preview evaluates. The cap prevents very long voice/music tracks from creating unbounded
+     * numbers of media items.
+     */
+    fun audioGainSegments(clip: AudioClip, maxSliceMs: Long = 250L, maxSegments: Int = 2_000): List<AudioGainSegment> {
+        val length = clip.sourceLengthMs
+        if (length <= 0L) return emptyList()
+        val slice = maxOf(maxSliceMs, (length + maxSegments - 1L) / maxSegments).coerceAtLeast(1L)
+        val result = mutableListOf<AudioGainSegment>()
+        var start = 0L
+        while (start < length) {
+            val end = min(length, start + slice)
+            val midpoint = start + (end - start) / 2L
+            var gain = evaluate(clip.volumeKeyframes, midpoint, clip.volume).coerceIn(0f, 2f)
+            if (clip.fadeInMs > 0L && midpoint < clip.fadeInMs) {
+                gain *= (midpoint.toFloat() / clip.fadeInMs).coerceIn(0f, 1f)
+            }
+            val remaining = length - midpoint
+            if (clip.fadeOutMs > 0L && remaining < clip.fadeOutMs) {
+                gain *= (remaining.toFloat() / clip.fadeOutMs).coerceIn(0f, 1f)
+            }
+            result += AudioGainSegment(start, clip.sourceInMs + start, clip.sourceInMs + end, gain.coerceIn(0f, 2f))
+            start = end
+        }
+        return result
     }
 
     /** Linear interpolation between keyframes, holding the nearest endpoint outside the range. */
