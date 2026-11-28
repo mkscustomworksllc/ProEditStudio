@@ -2011,6 +2011,13 @@ class MainActivity : ComponentActivity() {
                 // Additional lanes use the same time scale so clips line up by timeline position.
                 val lanePixelsPerSecond = 34f * timelineZoom
                 val timelineScrollState = rememberScrollState()
+                LaunchedEffect(playhead, timelineZoom, total) {
+                    val contentWidthPx = (total / 1000f * lanePixelsPerSecond + 100f) * laneDensity.density
+                    val viewportWidthPx = (contentWidthPx - timelineScrollState.maxValue).coerceAtLeast(1f)
+                    val desired = (playhead / 1000f * lanePixelsPerSecond * laneDensity.density - viewportWidthPx / 2f)
+                        .toInt().coerceIn(0, timelineScrollState.maxValue)
+                    timelineScrollState.animateScrollTo(desired)
+                }
                 val laneDensity = androidx.compose.ui.platform.LocalDensity.current
                 @Composable
                 fun TimelineLane(
@@ -2043,7 +2050,7 @@ class MainActivity : ComponentActivity() {
                                 var dragVerticalPx = 0f
                                 Box(
                                     Modifier.width((block.second.coerceAtLeast(800L) / 1000f * lanePixelsPerSecond)
-                                        .coerceIn(38f, 520f).dp)
+                                        .coerceIn(38f, 12000f).dp)
                                         .height(32.dp)
                                         .clip(RoundedCornerShape(5.dp))
                                         .background(tint.copy(alpha = if (selectedLaneClipId == block.third.substringBefore("|")) 0.42f else 0.22f))
@@ -2067,7 +2074,10 @@ class MainActivity : ComponentActivity() {
                                     contentAlignment = Alignment.CenterStart
                                 ) {
                                     if (label.startsWith("V")) {
-                                        val mediaUri = block.third.substringAfter("|").substringAfter("|")
+                                        val mediaParts = block.third.split("|")
+                                        val mediaUri = mediaParts.getOrNull(2).orEmpty()
+                                        val sourceInMs = mediaParts.getOrNull(3)?.toLongOrNull() ?: 0L
+                                        val sourceOutMs = mediaParts.getOrNull(4)?.toLongOrNull() ?: (sourceInMs + block.second)
                                         val thumbnailFrames by produceState<List<android.graphics.Bitmap>>(emptyList(), mediaUri, block.first, block.second) {
                                             value = withContext(Dispatchers.IO) {
                                                 val frames = mutableListOf<android.graphics.Bitmap>()
@@ -2079,7 +2089,7 @@ class MainActivity : ComponentActivity() {
                                                             retriever.setDataSource(context, parsed)
                                                             listOf(0.12f, 0.5f, 0.88f).forEach { fraction ->
                                                                 retriever.getFrameAtTime(
-                                                                    ((block.first + block.second * fraction) * 1000L),
+                                                                    (sourceInMs + ((sourceOutMs - sourceInMs).coerceAtLeast(0L) * fraction).toLong()) * 1000L,
                                                                     MediaMetadataRetriever.OPTION_CLOSEST_SYNC
                                                                 )?.let { frames.add(it) }
                                                             }
