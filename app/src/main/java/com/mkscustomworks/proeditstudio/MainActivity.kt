@@ -1982,6 +1982,7 @@ class MainActivity : ComponentActivity() {
                     AndroidView(factory = { viewContext ->
                         PlayerView(viewContext).apply {
                             useController = false
+                            resizeMode = androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM
                             player = exo
                             setShutterBackgroundColor(android.graphics.Color.BLACK)
                         }
