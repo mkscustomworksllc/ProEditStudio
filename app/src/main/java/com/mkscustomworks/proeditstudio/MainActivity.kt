@@ -1809,6 +1809,7 @@ class MainActivity : ComponentActivity() {
         var selectedLaneClipId by remember { mutableStateOf<String?>(null) }
         var selectedLaneTrack by remember { mutableIntStateOf(0) }
         var timelineZoom by remember { mutableStateOf(1f) }
+        var rippleEditMode by remember { mutableStateOf(false) }
         var draftIn by remember(selected?.id, selected?.inMs) { mutableLongStateOf(selected?.inMs ?: 0L) }
         var draftOut by remember(selected?.id, selected?.outMs) { mutableLongStateOf(selected?.outMs ?: 1L) }
         var draftBrightness by remember(selected?.id, selected?.brightness) { mutableStateOf(selected?.brightness ?: 0f) }
@@ -2049,7 +2050,7 @@ class MainActivity : ComponentActivity() {
                     tint: Color,
                     blocks: List<Triple<Long, Long, String>>,
                     onSelect: (Int) -> Unit,
-                    onMove: (Int, Long) -> Unit,
+                    onMove: (Int, Long, Float) -> Unit,
                     onTrimStart: (Int, Long) -> Unit,
                     onTrimEnd: (Int, Long) -> Unit
                 ) {
@@ -2071,6 +2072,7 @@ class MainActivity : ComponentActivity() {
                                     (gap / 1000f * lanePixelsPerSecond).coerceIn(0f, 12000f).dp
                                 ))
                                 var dragPx = 0f
+                                var dragVerticalPx = 0f
                                 Box(
                                     Modifier.width((block.second.coerceAtLeast(800L) / 1000f * lanePixelsPerSecond)
                                         .coerceIn(38f, 520f).dp)
@@ -2081,14 +2083,15 @@ class MainActivity : ComponentActivity() {
                                             tint.copy(alpha = 0.85f), RoundedCornerShape(5.dp))
                                         .pointerInput(blockIndex, block.first, block.third) {
                                             detectDragGesturesAfterLongPress(
-                                                onDragStart = { dragPx = 0f; onSelect(blockIndex) },
+                                                onDragStart = { dragPx = 0f; dragVerticalPx = 0f; onSelect(blockIndex) },
                                                 onDragEnd = {
                                                     val delta = (dragPx / (lanePixelsPerSecond * laneDensity.density) * 1000f).toLong()
-                                                    if (kotlin.math.abs(delta) >= 80L) onMove(blockIndex, delta)
-                                                    dragPx = 0f
+                                                    if (kotlin.math.abs(delta) >= 80L || kotlin.math.abs(dragVerticalPx) >= 25f)
+                                                        onMove(blockIndex, delta, dragVerticalPx / laneDensity.density)
+                                                    dragPx = 0f; dragVerticalPx = 0f
                                                 },
-                                                onDragCancel = { dragPx = 0f },
-                                                onDrag = { change, amount -> change.consume(); dragPx += amount.x }
+                                                onDragCancel = { dragPx = 0f; dragVerticalPx = 0f },
+                                                onDrag = { change, amount -> change.consume(); dragPx += amount.x; dragVerticalPx += amount.y }
                                             )
                                         }
                                         .clickable { onSelect(blockIndex) }
@@ -2151,11 +2154,16 @@ class MainActivity : ComponentActivity() {
                             playhead = clip.timelineStartMs; activeTool = "Edit"
                             status = "Selected video clip on V${trackIndex + 1}"
                         } },
-                        onMove = { blockIndex, delta -> track.sortedBy { it.timelineStartMs }.getOrNull(blockIndex)?.let { clip ->
+                        onMove = { blockIndex, delta, verticalDp -> track.sortedBy { it.timelineStartMs }.getOrNull(blockIndex)?.let { clip ->
                             rememberUndo()
-                            editorProject = TimelineEngine.moveVideo(editorProject, clip.id, TimelineEngine.snapPosition(editorProject, clip.timelineStartMs + delta, 120L, clip.id))
+                            val targetTrack = (trackIndex + (verticalDp / 44f).toInt()).coerceIn(0, 7)
+                            val snappedStart = TimelineEngine.snapPosition(editorProject, clip.timelineStartMs + delta, 120L, clip.id)
+                            editorProject = if (targetTrack != trackIndex)
+                                TimelineEngine.moveVideoToTrack(editorProject, clip.id, targetTrack, snappedStart)
+                            else TimelineEngine.moveVideo(editorProject, clip.id, snappedStart, ripple = rippleEditMode)
+                            selectedLaneTrack = targetTrack
                             projectHistory.commit(editorProject); syncLegacyPrimaryClipsFromProject(clip.id); saveProject()
-                            playhead = (clip.timelineStartMs + delta).coerceAtLeast(0L)
+                            playhead = snappedStart
                         } },
                         onTrimStart = { blockIndex, delta -> track.sortedBy { it.timelineStartMs }.getOrNull(blockIndex)?.let { clip ->
                             rememberUndo(); editorProject = TimelineEngine.trimVideoStartEdge(editorProject, clip.id, delta)
@@ -2180,7 +2188,7 @@ class MainActivity : ComponentActivity() {
                                 status = "Selected audio clip · ${timeText(clip.timelineStartMs)}"
                             }
                         },
-                        onMove = { blockIndex, delta ->
+                        onMove = { blockIndex, delta, _ ->
                             track.sortedBy { it.timelineStartMs }.getOrNull(blockIndex)?.let { clip ->
                                 rememberUndo()
                                 editorProject = TimelineEngine.moveAudio(editorProject, clip.id, TimelineEngine.snapPosition(editorProject, clip.timelineStartMs + delta, 120L, clip.id))
@@ -2205,7 +2213,7 @@ class MainActivity : ComponentActivity() {
                             selectedLaneType = "Text"; selectedLaneClipId = it.id; activeTool = "Text"
                             playhead = it.timelineStartMs; status = "Selected text layer"
                         } },
-                        onMove = { blockIndex, delta -> layers.getOrNull(blockIndex)?.let {
+                        onMove = { blockIndex, delta, _ -> layers.getOrNull(blockIndex)?.let {
                             rememberUndo()
                             editorProject = TimelineEngine.moveText(editorProject, it.id, TimelineEngine.snapPosition(editorProject, it.timelineStartMs + delta, 120L, it.id))
                             projectHistory.commit(editorProject); saveProject(); playhead = (it.timelineStartMs + delta).coerceAtLeast(0L)
@@ -2319,8 +2327,14 @@ class MainActivity : ComponentActivity() {
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                     Text("Timeline zoom", color = Color(0xFF8993A1), fontSize = 9.sp)
                     Slider(value = timelineZoom, onValueChange = { timelineZoom = it },
-                        valueRange = 0.5f..2.5f, modifier = Modifier.width(150.dp).height(22.dp))
+                        valueRange = 0.5f..3.5f, modifier = Modifier.width(120.dp).height(22.dp))
                     Text("${timelineZoom}x", color = Color(0xFF8993A1), fontSize = 9.sp)
+                    Text(if (rippleEditMode) "RIPPLE ON" else "RIPPLE OFF",
+                        color = if (rippleEditMode) Color(0xFF35D7AC) else Color(0xFF8993A1),
+                        fontSize = 9.sp, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.clip(RoundedCornerShape(5.dp))
+                            .background(Color(0xFF242932)).clickable { rippleEditMode = !rippleEditMode }
+                            .padding(horizontal = 7.dp, vertical = 5.dp))
                 }
                 Row(Modifier.fillMaxWidth().horizontalScroll(timelineScrollState).padding(start = 42.dp, end = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(0.dp)) {
