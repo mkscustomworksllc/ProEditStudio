@@ -2052,6 +2052,81 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
+                // Additional lanes use the same time scale so clips line up by timeline position.
+                val lanePixelsPerSecond = 34f * timelineZoom
+                @Composable
+                fun TimelineLane(label: String, tint: Color, blocks: List<Triple<Long, Long, String>>, onSelect: (Int) -> Unit) {
+                    Row(
+                        Modifier.fillMaxWidth().height(42.dp).padding(horizontal = 8.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(label, color = tint, fontSize = 9.sp, fontWeight = FontWeight.Bold,
+                            modifier = Modifier.width(34.dp))
+                        Row(
+                            Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            blocks.forEachIndexed { blockIndex, block ->
+                                if (block.first > 0L) Spacer(Modifier.width(
+                                    (block.first / 1000f * lanePixelsPerSecond).coerceIn(0f, 12000f).dp
+                                ))
+                                Box(
+                                    Modifier.width((block.second.coerceAtLeast(800L) / 1000f * lanePixelsPerSecond)
+                                        .coerceIn(38f, 520f).dp)
+                                        .height(30.dp)
+                                        .clip(RoundedCornerShape(5.dp))
+                                        .background(tint.copy(alpha = 0.22f))
+                                        .border(1.dp, tint.copy(alpha = 0.75f), RoundedCornerShape(5.dp))
+                                        .clickable { onSelect(blockIndex) }
+                                        .padding(horizontal = 6.dp),
+                                    contentAlignment = Alignment.CenterStart
+                                ) {
+                                    Text(block.third, color = Color.White, fontSize = 8.sp, maxLines = 1)
+                                }
+                            }
+                        }
+                    }
+                }
+                editorProject.audioTracks.forEachIndexed { trackIndex, track ->
+                    TimelineLane(
+                        "A${trackIndex + 1}", Color(0xFF55C99A),
+                        track.sortedBy { it.timelineStartMs }.map { clip ->
+                            Triple(clip.timelineStartMs, clip.sourceLengthMs,
+                                "♫ ${clip.sourceUri.substringAfterLast('/').take(12)}")
+                        }
+                    ) { blockIndex ->
+                        val clip = track.sortedBy { it.timelineStartMs }.getOrNull(blockIndex)
+                        if (clip != null) {
+                            playhead = clip.timelineStartMs
+                            activeTool = "Audio"
+                            status = "Selected audio clip · ${timeText(clip.timelineStartMs)}"
+                        }
+                    }
+                }
+                editorProject.textLayers.sortedBy { it.timelineStartMs }.let { layers ->
+                    if (layers.isNotEmpty()) TimelineLane(
+                        "TEXT", Color(0xFFE3B85C),
+                        layers.map { Triple(it.timelineStartMs, it.durationMs, "T · ${it.text.take(16)}") }
+                    ) { blockIndex ->
+                        layers.getOrNull(blockIndex)?.let {
+                            playhead = it.timelineStartMs
+                            activeTool = "Text"
+                            status = "Selected text layer"
+                        }
+                    }
+                }
+                editorProject.overlayLayers.sortedBy { it.timelineStartMs }.let { layers ->
+                    if (layers.isNotEmpty()) TimelineLane(
+                        "OVER", Color(0xFFB69AF0),
+                        layers.map { Triple(it.timelineStartMs, it.durationMs, "▧ Overlay") }
+                    ) { blockIndex ->
+                        layers.getOrNull(blockIndex)?.let {
+                            playhead = it.timelineStartMs
+                            activeTool = "Overlay"
+                            status = "Selected image overlay layer"
+                        }
+                    }
+                }
                 val selectedPip = editorProject.videoTracks.drop(1).flatten().firstOrNull { it.id == selectedPipClipId }
                 if (selectedPip != null) {
                     Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)
