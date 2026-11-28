@@ -2078,7 +2078,7 @@ class MainActivity : ComponentActivity() {
                                         val mediaUri = mediaParts.getOrNull(2).orEmpty()
                                         val sourceInMs = mediaParts.getOrNull(3)?.toLongOrNull() ?: 0L
                                         val sourceOutMs = mediaParts.getOrNull(4)?.toLongOrNull() ?: (sourceInMs + block.second)
-                                        val thumbnailFrames by produceState<List<android.graphics.Bitmap>>(emptyList(), mediaUri, block.first, block.second) {
+                                        val thumbnailFrames by produceState<List<android.graphics.Bitmap>>(emptyList(), mediaUri, sourceInMs, sourceOutMs) {
                                             value = withContext(Dispatchers.IO) {
                                                 val frames = mutableListOf<android.graphics.Bitmap>()
                                                 val retriever = MediaMetadataRetriever()
@@ -2255,7 +2255,7 @@ class MainActivity : ComponentActivity() {
                             selectedLaneType = "Overlay"; selectedLaneClipId = it.id; activeTool = "Overlay"
                             playhead = it.timelineStartMs; status = "Selected image overlay layer"
                         } },
-                        onMove = { blockIndex, delta -> layers.getOrNull(blockIndex)?.let {
+                        onMove = { blockIndex, delta, _ -> layers.getOrNull(blockIndex)?.let {
                             rememberUndo()
                             editorProject = TimelineEngine.moveOverlay(editorProject, it.id, TimelineEngine.snapPosition(editorProject, it.timelineStartMs + delta, 120L, it.id))
                             projectHistory.commit(editorProject); saveProject(); playhead = (it.timelineStartMs + delta).coerceAtLeast(0L)
