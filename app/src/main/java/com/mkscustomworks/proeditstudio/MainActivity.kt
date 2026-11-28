@@ -2067,8 +2067,8 @@ class MainActivity : ComponentActivity() {
                                         .coerceIn(38f, 520f).dp)
                                         .height(32.dp)
                                         .clip(RoundedCornerShape(5.dp))
-                                        .background(tint.copy(alpha = if (selectedLaneClipId == block.third) 0.42f else 0.22f))
-                                        .border(if (selectedLaneClipId == block.third) 2.dp else 1.dp,
+                                        .background(tint.copy(alpha = if (selectedLaneClipId == block.third.substringBefore("|")) 0.42f else 0.22f))
+                                        .border(if (selectedLaneClipId == block.third.substringBefore("|")) 2.dp else 1.dp,
                                             tint.copy(alpha = 0.85f), RoundedCornerShape(5.dp))
                                         .pointerInput(blockIndex, block.first, block.third) {
                                             detectDragGesturesAfterLongPress(
@@ -2107,7 +2107,7 @@ class MainActivity : ComponentActivity() {
                         } },
                         onMove = { blockIndex, delta -> track.sortedBy { it.timelineStartMs }.getOrNull(blockIndex)?.let { clip ->
                             rememberUndo()
-                            editorProject = TimelineEngine.moveVideo(editorProject, clip.id, clip.timelineStartMs + delta)
+                            editorProject = TimelineEngine.moveVideo(editorProject, clip.id, TimelineEngine.snapPosition(editorProject, clip.timelineStartMs + delta, 120L, clip.id))
                             projectHistory.commit(editorProject); syncLegacyPrimaryClipsFromProject(clip.id); saveProject()
                             playhead = (clip.timelineStartMs + delta).coerceAtLeast(0L)
                         } }
@@ -2129,7 +2129,7 @@ class MainActivity : ComponentActivity() {
                         onMove = { blockIndex, delta ->
                             track.sortedBy { it.timelineStartMs }.getOrNull(blockIndex)?.let { clip ->
                                 rememberUndo()
-                                editorProject = TimelineEngine.moveAudio(editorProject, clip.id, clip.timelineStartMs + delta)
+                                editorProject = TimelineEngine.moveAudio(editorProject, clip.id, TimelineEngine.snapPosition(editorProject, clip.timelineStartMs + delta, 120L, clip.id))
                                 projectHistory.commit(editorProject); saveProject(); playhead = (clip.timelineStartMs + delta).coerceAtLeast(0L)
                             }
                         }
@@ -2145,7 +2145,7 @@ class MainActivity : ComponentActivity() {
                         } },
                         onMove = { blockIndex, delta -> layers.getOrNull(blockIndex)?.let {
                             rememberUndo()
-                            editorProject = TimelineEngine.moveText(editorProject, it.id, it.timelineStartMs + delta)
+                            editorProject = TimelineEngine.moveText(editorProject, it.id, TimelineEngine.snapPosition(editorProject, it.timelineStartMs + delta, 120L, it.id))
                             projectHistory.commit(editorProject); saveProject(); playhead = (it.timelineStartMs + delta).coerceAtLeast(0L)
                         } }
                     )
@@ -2160,7 +2160,7 @@ class MainActivity : ComponentActivity() {
                         } },
                         onMove = { blockIndex, delta -> layers.getOrNull(blockIndex)?.let {
                             rememberUndo()
-                            editorProject = TimelineEngine.moveOverlay(editorProject, it.id, it.timelineStartMs + delta)
+                            editorProject = TimelineEngine.moveOverlay(editorProject, it.id, TimelineEngine.snapPosition(editorProject, it.timelineStartMs + delta, 120L, it.id))
                             projectHistory.commit(editorProject); saveProject(); playhead = (it.timelineStartMs + delta).coerceAtLeast(0L)
                         } }
                     )
