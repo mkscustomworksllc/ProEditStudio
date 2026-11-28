@@ -1849,31 +1849,48 @@ class MainActivity : ComponentActivity() {
             }
 
             // Large monitor / preview
-            Box(Modifier.fillMaxWidth().weight(0.9f).heightIn(min = 150.dp, max = 340.dp).padding(horizontal = 12.dp, vertical = 5.dp)
+            Box(Modifier.fillMaxWidth().weight(1.35f).heightIn(min = 220.dp, max = 480.dp).padding(horizontal = 12.dp, vertical = 5.dp)
                 .clip(RoundedCornerShape(8.dp)).background(Color.Black)
-                .pointerInput(selectedLaneClipId) {
+                .pointerInput(selectedLaneType, selectedLaneClipId) {
                     while (true) {
                         var changedByGesture = false
                         detectTransformGestures { _, pan, zoomChange, rotationChange ->
-                            val target = editorProject.videoTracks.flatten().firstOrNull { it.id == selectedLaneClipId }
-                                ?: selectedModelClip
-                            if (target != null) {
-                                if (!changedByGesture) rememberUndo()
-                                changedByGesture = true
-                                val next = target.transform.copy(
-                                    x = (target.transform.x + pan.x / size.width.coerceAtLeast(1) * 2f).coerceIn(-2f, 2f),
-                                    y = (target.transform.y - pan.y / size.height.coerceAtLeast(1) * 2f).coerceIn(-2f, 2f),
-                                    scaleX = (target.transform.scaleX * zoomChange).coerceIn(0.05f, 10f),
-                                    scaleY = (target.transform.scaleY * zoomChange).coerceIn(0.05f, 10f),
-                                    rotationDegrees = target.transform.rotationDegrees + rotationChange
-                                )
-                                editorProject = TimelineEngine.setVideoTransform(editorProject, target.id, next)
+                            val dx = pan.x / size.width.coerceAtLeast(1) * 2f
+                            val dy = -pan.y / size.height.coerceAtLeast(1) * 2f
+                            when (selectedLaneType) {
+                                "Text" -> editorProject.textLayers.firstOrNull { it.id == selectedLaneClipId }?.let { layer ->
+                                    if (!changedByGesture) rememberUndo()
+                                    changedByGesture = true
+                                    editorProject = TimelineEngine.updateText(editorProject, layer.copy(transform = layer.transform.copy(
+                                        x = (layer.transform.x + dx).coerceIn(-1f, 1f), y = (layer.transform.y + dy).coerceIn(-1f, 1f),
+                                        scaleX = (layer.transform.scaleX * zoomChange).coerceIn(0.2f, 6f),
+                                        scaleY = (layer.transform.scaleY * zoomChange).coerceIn(0.2f, 6f),
+                                        rotationDegrees = layer.transform.rotationDegrees + rotationChange)))
+                                }
+                                "Overlay" -> editorProject.overlayLayers.firstOrNull { it.id == selectedLaneClipId }?.let { layer ->
+                                    if (!changedByGesture) rememberUndo()
+                                    changedByGesture = true
+                                    editorProject = TimelineEngine.updateOverlay(editorProject, layer.copy(transform = layer.transform.copy(
+                                        x = (layer.transform.x + dx).coerceIn(-1f, 1f), y = (layer.transform.y + dy).coerceIn(-1f, 1f),
+                                        scaleX = (layer.transform.scaleX * zoomChange).coerceIn(0.05f, 4f),
+                                        scaleY = (layer.transform.scaleY * zoomChange).coerceIn(0.05f, 4f),
+                                        rotationDegrees = layer.transform.rotationDegrees + rotationChange)))
+                                }
+                                else -> {
+                                    val target = editorProject.videoTracks.flatten().firstOrNull { it.id == selectedLaneClipId } ?: selectedModelClip
+                                    if (target != null) {
+                                        if (!changedByGesture) rememberUndo()
+                                        changedByGesture = true
+                                        editorProject = TimelineEngine.setVideoTransform(editorProject, target.id, target.transform.copy(
+                                            x = (target.transform.x + dx).coerceIn(-2f, 2f), y = (target.transform.y + dy).coerceIn(-2f, 2f),
+                                            scaleX = (target.transform.scaleX * zoomChange).coerceIn(0.05f, 10f),
+                                            scaleY = (target.transform.scaleY * zoomChange).coerceIn(0.05f, 10f),
+                                            rotationDegrees = target.transform.rotationDegrees + rotationChange))
+                                    }
+                                }
                             }
                         }
-                        if (changedByGesture) {
-                            projectHistory.commit(editorProject)
-                            saveProject()
-                        }
+                        if (changedByGesture) { projectHistory.commit(editorProject); saveProject() }
                     }
                 }, contentAlignment = Alignment.Center) {
                 if (clipState.isEmpty()) {
@@ -2074,8 +2091,8 @@ class MainActivity : ComponentActivity() {
                             if (action == "moveAudio") playhead = (clip.timelineStartMs + delta).coerceAtLeast(0L)
                         }
                         "selectText" -> editorProject.textLayers.firstOrNull { it.id == clipId }?.let { layer ->
-                            selectedLaneType = "Text"; selectedLaneClipId = layer.id; activeTool = "Text"
-                            playhead = layer.timelineStartMs; seekTimeline(layer.timelineStartMs); status = "Selected text layer"
+                            selectedLaneType = "Text"; selectedLaneClipId = layer.id; overlayText = layer.text; activeTool = "Text"
+                            playhead = layer.timelineStartMs; seekTimeline(layer.timelineStartMs); status = "Selected text · drag or pinch in preview"
                         }
                         "moveText", "trimTextStart", "trimTextEnd" -> editorProject.textLayers.firstOrNull { it.id == clipId }?.let { layer ->
                             rememberUndo()
@@ -2088,8 +2105,8 @@ class MainActivity : ComponentActivity() {
                             if (action == "moveText") playhead = (layer.timelineStartMs + delta).coerceAtLeast(0L)
                         }
                         "selectOverlay" -> editorProject.overlayLayers.firstOrNull { it.id == clipId }?.let { layer ->
-                            selectedLaneType = "Overlay"; selectedLaneClipId = layer.id; activeTool = "Overlay"
-                            playhead = layer.timelineStartMs; seekTimeline(layer.timelineStartMs); status = "Selected image overlay layer"
+                            selectedLaneType = "Overlay"; selectedLaneClipId = layer.id; restoreOverlayImage(layer.sourceUri); activeTool = "Overlay"
+                            playhead = layer.timelineStartMs; seekTimeline(layer.timelineStartMs); status = "Selected overlay · drag or pinch in preview"
                         }
                         "moveOverlay", "trimOverlayStart", "trimOverlayEnd" -> editorProject.overlayLayers.firstOrNull { it.id == clipId }?.let { layer ->
                             rememberUndo()
@@ -2348,6 +2365,7 @@ class MainActivity : ComponentActivity() {
                         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                             ToolAction("Duplicate", selected != null) { duplicateSelected() }
                             ToolAction("Delete", selected != null) { deleteSelected() }
+                            ToolAction("Resize video", selected != null) { activeTool = "Adjust" }
                             ToolAction("Move ‹", selectedClip > 0) { moveSelected(-1) }
                             ToolAction("Move ›", selectedClip < clipState.lastIndex) { moveSelected(1) }
                             ToolAction("Trim reset", selected != null) { selected?.let { trimSelected(0L, it.durationMs) } }
@@ -2499,7 +2517,14 @@ class MainActivity : ComponentActivity() {
                     "Overlay" -> Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
                         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                             ToolAction("＋ Add image", true) { overlayPicker.launch(arrayOf("image/*")) }
-                            ToolAction("Remove image", overlayImageUri != null) { rememberUndo(); restoreOverlayImage(null); applySelectedPreviewEffects(); saveProject(); status = "Image overlay removed" }
+                            ToolAction("Remove image", selectedLaneType == "Overlay" && selectedLaneClipId != null || overlayImageUri != null) {
+                                val id = selectedLaneClipId ?: editorProject.overlayLayers.firstOrNull { it.sourceUri == overlayImageUri }?.id
+                                rememberUndo()
+                                if (id != null) editorProject = TimelineEngine.deleteOverlay(editorProject, id)
+                                restoreOverlayImage(null)
+                                if (selectedLaneType == "Overlay") selectedLaneClipId = null
+                                projectHistory.commit(editorProject); saveProject(); status = "Image overlay removed"
+                            }
                         }
                         val activeImageLayer = editorProject.overlayLayers.firstOrNull { it.sourceUri == overlayImageUri }
                         var draftOverlayStart by remember(activeImageLayer?.id, activeImageLayer?.timelineStartMs) {
@@ -2568,8 +2593,8 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                         var draftScale by remember(selected?.id, selected?.scale) { mutableStateOf(selected?.scale ?: 1f) }
-                        Text("Scale / zoom · ${String.format(Locale.US, "%.2f", draftScale)}x", color = Color(0xFFB8C1CC), fontSize = 10.sp)
-                        Slider(value = draftScale, onValueChange = { draftScale = it }, onValueChangeFinished = { setSelectedScale(draftScale) }, valueRange = 0.5f..2.5f, enabled = selected != null)
+                        Text("Video size / zoom · ${String.format(Locale.US, "%.2f", draftScale)}x", color = Color(0xFFB8C1CC), fontSize = 10.sp)
+                        Slider(value = draftScale, onValueChange = { draftScale = it }, onValueChangeFinished = { setSelectedScale(draftScale) }, valueRange = 0.1f..5f, enabled = selected != null)
                         Text("Brightness · ${String.format(Locale.US, "%.2f", selected?.brightness ?: 0f)}", color = Color(0xFFB8C1CC), fontSize = 10.sp)
                         Slider(value = draftBrightness, onValueChange = { draftBrightness = it }, onValueChangeFinished = { setSelectedColor(brightness = draftBrightness) }, valueRange = -1f..1f, enabled = selected != null)
                         Text("Contrast · ${String.format(Locale.US, "%.2f", selected?.contrast ?: 0f)}", color = Color(0xFFB8C1CC), fontSize = 10.sp)
@@ -2771,16 +2796,19 @@ class MainActivity : ComponentActivity() {
                         }
                         ToolAction("Delete", selectedLaneClipId != null) {
                             val id = selectedLaneClipId ?: return@ToolAction
+                            val kind = selectedLaneType
                             rememberUndo()
-                            editorProject = when (selectedLaneType) {
+                            editorProject = when (kind) {
                                 "Video" -> TimelineEngine.deleteVideo(editorProject, id, ripple = false)
                                 "Audio" -> TimelineEngine.deleteAudio(editorProject, id)
                                 "Text" -> TimelineEngine.deleteText(editorProject, id)
                                 "Overlay" -> TimelineEngine.deleteOverlay(editorProject, id)
                                 else -> editorProject
                             }
+                            if (kind == "Text" && overlayText.isNotBlank()) overlayText = ""
+                            if (kind == "Overlay") restoreOverlayImage(null)
                             projectHistory.commit(editorProject)
-                            if (selectedLaneType == "Video") syncLegacyPrimaryClipsFromProject()
+                            if (kind == "Video") syncLegacyPrimaryClipsFromProject()
                             selectedLaneClipId = null; selectedPipClipId = null
                             saveProject(); status = "Deleted selected layer"
                         }
