@@ -171,7 +171,8 @@ object TimelineRenderPlanner {
     fun audioGainSegments(clip: AudioClip, maxSliceMs: Long = 250L, maxSegments: Int = 2_000): List<AudioGainSegment> {
         val length = clip.sourceLengthMs
         if (length <= 0L) return emptyList()
-        val slice = maxOf(maxSliceMs, (length + maxSegments - 1L) / maxSegments).coerceAtLeast(1L)
+        val segmentLimit = maxSegments.coerceAtLeast(1)
+        val slice = maxOf(maxSliceMs.coerceAtLeast(1L), (length + segmentLimit - 1L) / segmentLimit).coerceAtLeast(1L)
         val result = mutableListOf<AudioGainSegment>()
         var start = 0L
         while (start < length) {
