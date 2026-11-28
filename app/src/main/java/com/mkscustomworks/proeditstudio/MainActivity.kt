@@ -121,7 +121,11 @@ private data class EditClip(
     val muted: Boolean = false,
     val volume: Float = 1f,
     val cropInset: Float = 0f,
-    val filterPreset: String = "None"
+    val filterPreset: String = "None",
+    val cropLeft: Float = 0f,
+    val cropTop: Float = 0f,
+    val cropRight: Float = 0f,
+    val cropBottom: Float = 0f
 ) {
     val lengthMs: Long get() = ((outMs - inMs).coerceAtLeast(0L) / speed.coerceIn(0.25f, 4f)).toLong()
 }
@@ -382,9 +386,12 @@ class MainActivity : ComponentActivity() {
 
     private fun videoEffectsFor(clip: EditClip): List<androidx.media3.common.Effect> {
         val effects = mutableListOf<androidx.media3.common.Effect>()
-        if (clip.cropInset > 0f) {
-            val inset = clip.cropInset.coerceIn(0f, 0.4f)
-            effects.add(androidx.media3.effect.Crop(-1f + inset, 1f - inset, -1f + inset, 1f - inset))
+        if (clip.cropInset > 0f || clip.cropLeft > 0f || clip.cropTop > 0f || clip.cropRight > 0f || clip.cropBottom > 0f) {
+            val left = (clip.cropLeft.takeIf { it > 0f } ?: clip.cropInset).coerceIn(0f, 0.45f)
+            val top = (clip.cropTop.takeIf { it > 0f } ?: clip.cropInset).coerceIn(0f, 0.45f)
+            val right = (clip.cropRight.takeIf { it > 0f } ?: clip.cropInset).coerceIn(0f, 0.45f)
+            val bottom = (clip.cropBottom.takeIf { it > 0f } ?: clip.cropInset).coerceIn(0f, 0.45f)
+            effects.add(androidx.media3.effect.Crop(-1f + 2f * left, 1f - 2f * right, -1f + 2f * bottom, 1f - 2f * top))
         }
         if (clip.rotationDegrees != 0f || clip.scale != 1f) effects.add(androidx.media3.effect.ScaleAndRotateTransformation.Builder()
             .setRotationDegrees(clip.rotationDegrees).setScale(clip.scale, clip.scale).build())
@@ -676,10 +683,29 @@ class MainActivity : ComponentActivity() {
         val current = clipState[selectedClip]
         if (current.cropInset == next) return
         rememberUndo()
-        clipState[selectedClip] = current.copy(cropInset = next)
+        clipState[selectedClip] = current.copy(cropInset = next, cropLeft = 0f, cropTop = 0f, cropRight = 0f, cropBottom = 0f)
         applySelectedPreviewEffects()
         saveProject()
         status = "Clip crop updated"
+    }
+
+    private fun updateSelectedCropEdge(edge: String, delta: Float) {
+        if (selectedClip !in clipState.indices) return
+        val current = clipState[selectedClip]
+        val left = if (current.cropLeft > 0f) current.cropLeft else current.cropInset
+        val top = if (current.cropTop > 0f) current.cropTop else current.cropInset
+        val right = if (current.cropRight > 0f) current.cropRight else current.cropInset
+        val bottom = if (current.cropBottom > 0f) current.cropBottom else current.cropInset
+        val updated = when (edge) {
+            "left" -> current.copy(cropInset = 0f, cropLeft = (left + delta).coerceIn(0f, 0.45f), cropTop = top, cropRight = right, cropBottom = bottom)
+            "top" -> current.copy(cropInset = 0f, cropLeft = left, cropTop = (top + delta).coerceIn(0f, 0.45f), cropRight = right, cropBottom = bottom)
+            "right" -> current.copy(cropInset = 0f, cropLeft = left, cropTop = top, cropRight = (right + delta).coerceIn(0f, 0.45f), cropBottom = bottom)
+            "bottom" -> current.copy(cropInset = 0f, cropLeft = left, cropTop = top, cropRight = right, cropBottom = (bottom + delta).coerceIn(0f, 0.45f))
+            else -> current
+        }
+        if (updated == current) return
+        clipState[selectedClip] = updated
+        applySelectedPreviewEffects()
     }
 
     private fun setSelectedFilter(filter: String) {
@@ -923,7 +949,7 @@ class MainActivity : ComponentActivity() {
         val json = JSONArray()
         clipState.forEach { clip ->
             json.put(JSONObject().put("uri", clip.uri).put("duration", clip.durationMs)
-                .put("in", clip.inMs).put("out", clip.outMs).put("speed", clip.speed).put("id", clip.id).put("image", clip.isImage).put("rotation", clip.rotationDegrees).put("brightness", clip.brightness).put("contrast", clip.contrast).put("scale", clip.scale).put("muted", clip.muted).put("clip_volume", clip.volume).put("crop_inset", clip.cropInset).put("filter", clip.filterPreset))
+                .put("in", clip.inMs).put("out", clip.outMs).put("speed", clip.speed).put("id", clip.id).put("image", clip.isImage).put("rotation", clip.rotationDegrees).put("brightness", clip.brightness).put("contrast", clip.contrast).put("scale", clip.scale).put("muted", clip.muted).put("clip_volume", clip.volume).put("crop_inset", clip.cropInset).put("crop_left", clip.cropLeft).put("crop_top", clip.cropTop).put("crop_right", clip.cropRight).put("crop_bottom", clip.cropBottom).put("filter", clip.filterPreset))
         }
         val preferences = getSharedPreferences("proeditstudio_project", MODE_PRIVATE)
         val snapshot = JSONObject()
@@ -1040,7 +1066,9 @@ class MainActivity : ComponentActivity() {
                 val item = json.getJSONObject(i)
                 val uri = item.getString("uri")
                 clipState.add(EditClip(uri, item.getLong("duration"), item.getLong("in"), item.getLong("out"), item.optLong("id", System.nanoTime()), item.optDouble("speed", 1.0).toFloat().coerceIn(0.25f, 4f), item.optBoolean("image", false), item.optDouble("rotation", 0.0).toFloat(),
-                item.optDouble("brightness", 0.0).toFloat(), item.optDouble("contrast", 0.0).toFloat(), item.optDouble("scale", 1.0).toFloat().coerceIn(0.5f, 2.5f), item.optBoolean("muted", false), item.optDouble("clip_volume", 1.0).toFloat().coerceIn(0f, 1f), item.optDouble("crop_inset", 0.0).toFloat().coerceIn(0f, 0.4f), item.optString("filter", "None")))
+                item.optDouble("brightness", 0.0).toFloat(), item.optDouble("contrast", 0.0).toFloat(), item.optDouble("scale", 1.0).toFloat().coerceIn(0.5f, 2.5f), item.optBoolean("muted", false), item.optDouble("clip_volume", 1.0).toFloat().coerceIn(0f, 1f), item.optDouble("crop_inset", 0.0).toFloat().coerceIn(0f, 0.4f), item.optString("filter", "None"),
+                item.optDouble("crop_left", 0.0).toFloat().coerceIn(0f, 0.45f), item.optDouble("crop_top", 0.0).toFloat().coerceIn(0f, 0.45f),
+                item.optDouble("crop_right", 0.0).toFloat().coerceIn(0f, 0.45f), item.optDouble("crop_bottom", 0.0).toFloat().coerceIn(0f, 0.45f)))
             }
             status = if (clipState.isEmpty()) "Import videos to start a project" else "Project restored · ${clipState.size} clips"
         } catch (_: Exception) {
@@ -1370,9 +1398,12 @@ class MainActivity : ComponentActivity() {
                 }
                 val effects = mutableListOf<androidx.media3.common.Effect>()
                 legacy?.let { old ->
-                    if (old.cropInset > 0f) {
-                        val inset = old.cropInset.coerceIn(0f, 0.4f)
-                        effects.add(androidx.media3.effect.Crop(-1f + inset, 1f - inset, -1f + inset, 1f - inset))
+                    if (old.cropInset > 0f || old.cropLeft > 0f || old.cropTop > 0f || old.cropRight > 0f || old.cropBottom > 0f) {
+                        val left = (old.cropLeft.takeIf { it > 0f } ?: old.cropInset).coerceIn(0f, 0.45f)
+                        val top = (old.cropTop.takeIf { it > 0f } ?: old.cropInset).coerceIn(0f, 0.45f)
+                        val right = (old.cropRight.takeIf { it > 0f } ?: old.cropInset).coerceIn(0f, 0.45f)
+                        val bottom = (old.cropBottom.takeIf { it > 0f } ?: old.cropInset).coerceIn(0f, 0.45f)
+                        effects.add(androidx.media3.effect.Crop(-1f + 2f * left, 1f - 2f * right, -1f + 2f * bottom, 1f - 2f * top))
                     }
                     if (old.brightness != 0f) effects.add(androidx.media3.effect.Brightness(old.brightness.coerceIn(-1f, 1f)))
                     if (old.contrast != 0f) effects.add(androidx.media3.effect.Contrast(old.contrast.coerceIn(-1f, 1f)))
@@ -1960,6 +1991,45 @@ class MainActivity : ComponentActivity() {
                             translationX = selectedFrameTransform.x * size.width / 2f
                             translationY = -selectedFrameTransform.y * size.height / 2f
                         })
+                    if (activeTool == "Adjust" && selected != null) {
+                        val leftCrop = if (selected.cropLeft > 0f) selected.cropLeft else selected.cropInset
+                        val topCrop = if (selected.cropTop > 0f) selected.cropTop else selected.cropInset
+                        val rightCrop = if (selected.cropRight > 0f) selected.cropRight else selected.cropInset
+                        val bottomCrop = if (selected.cropBottom > 0f) selected.cropBottom else selected.cropInset
+                        Box(Modifier.fillMaxHeight().aspectRatio(previewAspectRatio), contentAlignment = Alignment.Center) {
+                            Box(Modifier.align(Alignment.Center)
+                                .fillMaxWidth((1f - leftCrop - rightCrop).coerceIn(0.1f, 1f))
+                                .fillMaxHeight((1f - topCrop - bottomCrop).coerceIn(0.1f, 1f))
+                                .border(2.dp, Color(0xFF25E0B2))) {
+                                listOf(
+                                    Triple("left", Alignment.CenterStart, 0),
+                                    Triple("right", Alignment.CenterEnd, 1),
+                                    Triple("top", Alignment.TopCenter, 2),
+                                    Triple("bottom", Alignment.BottomCenter, 3)
+                                ).forEach { (edge, alignment, _) ->
+                                    Box(Modifier.align(alignment).size(if (edge == "left" || edge == "right") 18.dp else 34.dp,
+                                        if (edge == "top" || edge == "bottom") 18.dp else 34.dp)
+                                        .clip(RoundedCornerShape(5.dp)).background(Color.White)
+                                        .pointerInput(selected.id, edge) {
+                                            var recorded = false
+                                            detectDragGestures(onDragEnd = {
+                                                if (recorded) { saveProject(); status = "Manual crop applied" }
+                                            }) { change, drag ->
+                                                if (!recorded) { rememberUndo(); recorded = true }
+                                                val amount = when (edge) {
+                                                    "left" -> drag.x / size.width.coerceAtLeast(1)
+                                                    "right" -> -drag.x / size.width.coerceAtLeast(1)
+                                                    "top" -> drag.y / size.height.coerceAtLeast(1)
+                                                    else -> -drag.y / size.height.coerceAtLeast(1)
+                                                } * 0.75f
+                                                updateSelectedCropEdge(edge, amount)
+                                                change.consume()
+                                            }
+                                        })
+                                }
+                            }
+                        }
+                    }
                     timelineFrame.video.filter { it.clip.id != selectedModelClip?.id }
                         .sortedBy { it.trackIndex }.forEach { layerFrame ->
                             val legacyId = layerFrame.clip.id.toLongOrNull() ?: layerFrame.clip.id.hashCode().toLong()
@@ -2654,9 +2724,10 @@ class MainActivity : ComponentActivity() {
                         Slider(value = draftBrightness, onValueChange = { draftBrightness = it }, onValueChangeFinished = { setSelectedColor(brightness = draftBrightness) }, valueRange = -1f..1f, enabled = selected != null)
                         Text("Contrast · ${String.format(Locale.US, "%.2f", selected?.contrast ?: 0f)}", color = Color(0xFFB8C1CC), fontSize = 10.sp)
                         Slider(value = draftContrast, onValueChange = { draftContrast = it }, onValueChangeFinished = { setSelectedColor(contrast = draftContrast) }, valueRange = -1f..1f, enabled = selected != null)
-                        var draftCrop by remember(selected?.id, selected?.cropInset) { mutableStateOf(selected?.cropInset ?: 0f) }
-                        Text("Crop · ${(draftCrop * 100).toInt()}%", color = Color(0xFFB8C1CC), fontSize = 10.sp)
-                        Slider(value = draftCrop, onValueChange = { draftCrop = it }, onValueChangeFinished = { setSelectedCrop(draftCrop) }, valueRange = 0f..0.4f, enabled = selected != null)
+                        Text("Manual crop · drag the four preview handles to trim each edge independently", color = Color(0xFFB8C1CC), fontSize = 10.sp)
+                        ToolAction("Reset crop", selected != null && (selected.cropInset > 0f || selected.cropLeft > 0f || selected.cropTop > 0f || selected.cropRight > 0f || selected.cropBottom > 0f)) {
+                            setSelectedCrop(0f)
+                        }
                         Text("Filter", color = Color(0xFFB8C1CC), fontSize = 10.sp)
                         Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                             listOf("None", "B&W", "Invert").forEach { filter ->
