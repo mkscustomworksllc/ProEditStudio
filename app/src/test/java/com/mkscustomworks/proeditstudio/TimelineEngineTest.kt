@@ -446,4 +446,37 @@ class TimelineEngineTest {
         assertEquals(8_000L, TimelineEngine.snapPosition(project, 7_920L, 120L, moving.id))
     }
 
+    @Test fun timelineEdgeTrimsWorkForVideoAudioTextAndOverlay() {
+        val video = VideoClip(sourceUri = "content://video/edge", sourceDurationMs = 10_000L, timelineStartMs = 1_000L)
+        val audio = AudioClip(sourceUri = "content://audio/edge", sourceDurationMs = 8_000L, timelineStartMs = 2_000L)
+        val title = TextLayer(text = "Title", timelineStartMs = 3_000L, durationMs = 2_000L)
+        val image = OverlayLayer(sourceUri = "content://image/edge", timelineStartMs = 4_000L, durationMs = 3_000L)
+        val base = EditorProject(videoTracks = listOf(listOf(video)), audioTracks = listOf(listOf(audio)),
+            textLayers = listOf(title), overlayLayers = listOf(image))
+
+        val videoStart = TimelineEngine.trimVideoStartEdge(base, video.id, 500L).videoTracks.single().single()
+        assertEquals(1_500L, videoStart.timelineStartMs)
+        assertEquals(500L, videoStart.sourceInMs)
+        val videoEnd = TimelineEngine.trimVideoEndEdge(base, video.id, -500L).videoTracks.single().single()
+        assertEquals(9_500L, videoEnd.sourceOutMs)
+
+        val audioStart = TimelineEngine.trimAudioStartEdge(base, audio.id, 500L).audioTracks.single().single()
+        assertEquals(2_500L, audioStart.timelineStartMs)
+        assertEquals(500L, audioStart.sourceInMs)
+        val audioEnd = TimelineEngine.trimAudioEndEdge(base, audio.id, -500L).audioTracks.single().single()
+        assertEquals(7_500L, audioEnd.sourceOutMs)
+
+        val textStart = TimelineEngine.trimTextStartEdge(base, title.id, 500L).textLayers.single()
+        assertEquals(3_500L, textStart.timelineStartMs)
+        assertEquals(1_500L, textStart.durationMs)
+        val textEnd = TimelineEngine.trimTextEndEdge(base, title.id, -500L).textLayers.single()
+        assertEquals(1_500L, textEnd.durationMs)
+
+        val overlayStart = TimelineEngine.trimOverlayStartEdge(base, image.id, 500L).overlayLayers.single()
+        assertEquals(4_500L, overlayStart.timelineStartMs)
+        assertEquals(2_500L, overlayStart.durationMs)
+        val overlayEnd = TimelineEngine.trimOverlayEndEdge(base, image.id, -500L).overlayLayers.single()
+        assertEquals(2_500L, overlayEnd.durationMs)
+    }
+
 }
