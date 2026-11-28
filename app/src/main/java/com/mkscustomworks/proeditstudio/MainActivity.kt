@@ -2022,166 +2022,9 @@ class MainActivity : ComponentActivity() {
                         .toInt().coerceIn(0, timelineScrollState.maxValue)
                     timelineScrollState.animateScrollTo(desired)
                 }
-                @Composable
-                fun TimelineLane(
-                    label: String,
-                    tint: Color,
-                    blocks: List<Triple<Long, Long, String>>,
-                    onSelect: (Int) -> Unit,
-                    onMove: (Int, Long, Float) -> Unit,
-                    onTrimStart: (Int, Long) -> Unit,
-                    onTrimEnd: (Int, Long) -> Unit
-                ) {
-                    Row(
-                        Modifier.fillMaxWidth().height(44.dp).padding(horizontal = 8.dp, vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(label, color = tint, fontSize = 9.sp, fontWeight = FontWeight.Bold,
-                            modifier = Modifier.width(34.dp))
-                        Box(Modifier.weight(1f).height(36.dp).clipToBounds()) {
-                            Row(
-                                Modifier.fillMaxSize().horizontalScroll(timelineScrollState),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                            var previousEnd = 0L
-                            blocks.forEachIndexed { blockIndex, block ->
-                                val gap = (block.first - previousEnd).coerceAtLeast(0L)
-                                if (gap > 0L) Spacer(Modifier.width(
-                                    (gap / 1000f * lanePixelsPerSecond).coerceIn(0f, 12000f).dp
-                                ))
-                                var dragPx by remember(block.third) { mutableFloatStateOf(0f) }
-                                var dragVerticalPx by remember(block.third) { mutableFloatStateOf(0f) }
-                                var dragVisualPx by remember(block.third) { mutableFloatStateOf(0f) }
-                                Box(
-                                    Modifier.width((block.second.coerceAtLeast(800L) / 1000f * lanePixelsPerSecond)
-                                        .coerceIn(38f, 12000f).dp)
-                                        .height(32.dp)
-                                        .graphicsLayer {
-                                            translationX = dragVisualPx
-                                            val lifted = if (dragVisualPx != 0f || dragVerticalPx != 0f) 1.045f else 1f
-                                            scaleX = lifted
-                                            scaleY = lifted
-                                        }
-                                        .zIndex(if (dragVisualPx != 0f || dragVerticalPx != 0f) 3f else 0f)
-                                        .clip(RoundedCornerShape(5.dp))
-                                        .background(tint.copy(alpha = if (selectedLaneClipId == block.third.substringBefore("|")) 0.42f else 0.22f))
-                                        .border(if (selectedLaneClipId == block.third.substringBefore("|")) 2.dp else 1.dp,
-                                            tint.copy(alpha = 0.85f), RoundedCornerShape(5.dp))
-                                        .pointerInput(blockIndex, block.first, block.third, lanePixelsPerSecond) {
-                                            detectDragGesturesAfterLongPress(
-                                                onDragStart = { dragPx = 0f; dragVerticalPx = 0f; dragVisualPx = 0f; onSelect(blockIndex) },
-                                                onDragEnd = {
-                                                    val delta = (dragPx / (lanePixelsPerSecond * laneDensity.density) * 1000f).toLong()
-                                                    val vertical = dragVerticalPx / laneDensity.density
-                                                    dragVisualPx = 0f
-                                                    dragVerticalPx = 0f
-                                                    if (kotlin.math.abs(delta) >= 80L || kotlin.math.abs(vertical) >= 25f)
-                                                        onMove(blockIndex, delta, vertical)
-                                                    dragPx = 0f
-                                                },
-                                                onDragCancel = { dragPx = 0f; dragVerticalPx = 0f; dragVisualPx = 0f },
-                                                onDrag = { change, amount ->
-                                                    change.consume()
-                                                    dragPx += amount.x
-                                                    dragVerticalPx += amount.y
-                                                    dragVisualPx = dragPx
-                                                }
-                                            )
-                                        }
-                                        .clickable { onSelect(blockIndex) }
-                                        .padding(horizontal = 6.dp),
-                                    contentAlignment = Alignment.CenterStart
-                                ) {
-                                    if (label.startsWith("V")) {
-                                        val mediaParts = block.third.split("|")
-                                        val mediaUri = mediaParts.getOrNull(2).orEmpty()
-                                        val sourceInMs = mediaParts.getOrNull(3)?.toLongOrNull() ?: 0L
-                                        val sourceOutMs = mediaParts.getOrNull(4)?.toLongOrNull() ?: (sourceInMs + block.second)
-                                        val thumbnailFrames by produceState<List<android.graphics.Bitmap>>(emptyList(), mediaUri, sourceInMs, sourceOutMs) {
-                                            value = withContext(Dispatchers.IO) {
-                                                val frames = mutableListOf<android.graphics.Bitmap>()
-                                                val retriever = MediaMetadataRetriever()
-                                                try {
-                                                    if (mediaUri.isNotBlank()) {
-                                                        val parsed = Uri.parse(mediaUri)
-                                                        if (mediaUri.startsWith("content://") || mediaUri.startsWith("file://")) {
-                                                            retriever.setDataSource(context, parsed)
-                                                            listOf(0.12f, 0.5f, 0.88f).forEach { fraction ->
-                                                                retriever.getFrameAtTime(
-                                                                    (sourceInMs + ((sourceOutMs - sourceInMs).coerceAtLeast(0L) * fraction).toLong()) * 1000L,
-                                                                    MediaMetadataRetriever.OPTION_CLOSEST_SYNC
-                                                                )?.let { frames.add(it) }
-                                                            }
-                                                        }
-                                                    }
-                                                } catch (_: Exception) {
-                                                } finally {
-                                                    try { retriever.release() } catch (_: Exception) { }
-                                                }
-                                                frames
-                                            }
-                                        }
-                                        if (thumbnailFrames.isNotEmpty()) {
-                                            Row(Modifier.fillMaxSize()) {
-                                                thumbnailFrames.forEach { frame ->
-                                                    Image(frame.asImageBitmap(), null,
-                                                        Modifier.weight(1f).fillMaxHeight(),
-                                                        contentScale = ContentScale.Crop)
-                                                }
-                                            }
-                                        } else {
-                                            Text(block.third.substringAfter("|").substringBefore("|"),
-                                                color = Color.White, fontSize = 8.sp, maxLines = 1,
-                                                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp))
-                                        }
-                                    } else {
-                                        Text(block.third.substringAfter("|"), color = Color.White, fontSize = 8.sp, maxLines = 1,
-                                            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp))
-                                    }
-                                    var leftHandlePx = 0f
-                                    var rightHandlePx = 0f
-                                    Box(Modifier.align(Alignment.CenterStart).width(8.dp).fillMaxHeight()
-                                        .background(tint.copy(alpha = 0.95f))
-                                        .pointerInput(blockIndex, block.first, block.third) {
-                                            detectDragGesturesAfterLongPress(
-                                                onDragStart = { leftHandlePx = 0f; onSelect(blockIndex) },
-                                                onDragEnd = {
-                                                    val delta = (leftHandlePx / (lanePixelsPerSecond * laneDensity.density) * 1000f).toLong()
-                                                    if (kotlin.math.abs(delta) >= 40L) onTrimStart(blockIndex, delta)
-                                                    leftHandlePx = 0f
-                                                },
-                                                onDragCancel = { leftHandlePx = 0f },
-                                                onDrag = { change, amount -> change.consume(); leftHandlePx += amount.x }
-                                            )
-                                        })
-                                    Box(Modifier.align(Alignment.CenterEnd).width(8.dp).fillMaxHeight()
-                                        .background(tint.copy(alpha = 0.95f))
-                                        .pointerInput(blockIndex, block.second, block.third) {
-                                            detectDragGesturesAfterLongPress(
-                                                onDragStart = { rightHandlePx = 0f; onSelect(blockIndex) },
-                                                onDragEnd = {
-                                                    val delta = (rightHandlePx / (lanePixelsPerSecond * laneDensity.density) * 1000f).toLong()
-                                                    if (kotlin.math.abs(delta) >= 40L) onTrimEnd(blockIndex, delta)
-                                                    rightHandlePx = 0f
-                                                },
-                                                onDragCancel = { rightHandlePx = 0f },
-                                                onDrag = { change, amount -> change.consume(); rightHandlePx += amount.x }
-                                            )
-                                        })
-                                }
-                                previousEnd = block.first + block.second
-                            }
-                            Spacer(Modifier.width((total / 1000f * lanePixelsPerSecond + 100f).dp))
-                            }
-                            val playheadDp = (playhead / 1000f * lanePixelsPerSecond).dp -
-                                with(laneDensity) { timelineScrollState.value.toDp() }
-                            Box(Modifier.offset(x = playheadDp).width(2.dp).fillMaxHeight()
-                                .background(Color(0xFFFF5967)))
-                        }
-                    }
-                }
                 editorProject.videoTracks.forEachIndexed { trackIndex, track ->
                     TimelineLane(
+                        context, timelineScrollState, lanePixelsPerSecond, laneDensity, total, playhead,
                         "V${trackIndex + 1}", if (trackIndex == 0) Color(0xFF4FA8F5) else Color(0xFFB69AF0),
                         track.sortedBy { it.timelineStartMs }.map { clip ->
                             Triple(clip.timelineStartMs, clip.timelineLengthMs, "${clip.id}|${clip.sourceUri.substringAfterLast('/').take(12)}|${clip.sourceUri}|${clip.sourceInMs}|${clip.sourceOutMs}")
@@ -2220,6 +2063,7 @@ class MainActivity : ComponentActivity() {
                 }
                 editorProject.audioTracks.forEachIndexed { trackIndex, track ->
                     TimelineLane(
+                        context, timelineScrollState, lanePixelsPerSecond, laneDensity, total, playhead,
                         "A${trackIndex + 1}", Color(0xFF55C99A),
                         track.sortedBy { it.timelineStartMs }.map { clip ->
                             Triple(clip.timelineStartMs, clip.sourceLengthMs, "${clip.id}|${clip.sourceUri.substringAfterLast('/').take(12)}")
@@ -2250,6 +2094,7 @@ class MainActivity : ComponentActivity() {
                 }
                 editorProject.textLayers.sortedBy { it.timelineStartMs }.let { layers ->
                     if (layers.isNotEmpty()) TimelineLane(
+                        context, timelineScrollState, lanePixelsPerSecond, laneDensity, total, playhead,
                         "TEXT", Color(0xFFE3B85C),
                         layers.map { Triple(it.timelineStartMs, it.durationMs, "${it.id}|T · ${it.text.take(16)}") },
                         onSelect = { blockIndex -> layers.getOrNull(blockIndex)?.let {
@@ -2273,6 +2118,7 @@ class MainActivity : ComponentActivity() {
                 }
                 editorProject.overlayLayers.sortedBy { it.timelineStartMs }.let { layers ->
                     if (layers.isNotEmpty()) TimelineLane(
+                        context, timelineScrollState, lanePixelsPerSecond, laneDensity, total, playhead,
                         "OVER", Color(0xFFB69AF0),
                         layers.map { Triple(it.timelineStartMs, it.durationMs, "${it.id}|▧ Overlay") },
                         onSelect = { blockIndex -> layers.getOrNull(blockIndex)?.let {
@@ -3037,6 +2883,171 @@ class MainActivity : ComponentActivity() {
             )
         }
     }
+
+    @               @Composable
+                fun TimelineLane(
+                    context: android.content.Context,
+                    timelineScrollState: androidx.compose.foundation.ScrollState,
+                    lanePixelsPerSecond: Float,
+                    laneDensity: androidx.compose.ui.unit.Density,
+                    total: Long,
+                    playhead: Long,
+                    label: String,
+                    tint: Color,
+                    blocks: List<Triple<Long, Long, String>>,
+                    onSelect: (Int) -> Unit,
+                    onMove: (Int, Long, Float) -> Unit,
+                    onTrimStart: (Int, Long) -> Unit,
+                    onTrimEnd: (Int, Long) -> Unit
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth().height(44.dp).padding(horizontal = 8.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(label, color = tint, fontSize = 9.sp, fontWeight = FontWeight.Bold,
+                            modifier = Modifier.width(34.dp))
+                        Box(Modifier.weight(1f).height(36.dp).clipToBounds()) {
+                            Row(
+                                Modifier.fillMaxSize().horizontalScroll(timelineScrollState),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                            var previousEnd = 0L
+                            blocks.forEachIndexed { blockIndex, block ->
+                                val gap = (block.first - previousEnd).coerceAtLeast(0L)
+                                if (gap > 0L) Spacer(Modifier.width(
+                                    (gap / 1000f * lanePixelsPerSecond).coerceIn(0f, 12000f).dp
+                                ))
+                                var dragPx by remember(block.third) { mutableFloatStateOf(0f) }
+                                var dragVerticalPx by remember(block.third) { mutableFloatStateOf(0f) }
+                                var dragVisualPx by remember(block.third) { mutableFloatStateOf(0f) }
+                                Box(
+                                    Modifier.width((block.second.coerceAtLeast(800L) / 1000f * lanePixelsPerSecond)
+                                        .coerceIn(38f, 12000f).dp)
+                                        .height(32.dp)
+                                        .graphicsLayer {
+                                            translationX = dragVisualPx
+                                            val lifted = if (dragVisualPx != 0f || dragVerticalPx != 0f) 1.045f else 1f
+                                            scaleX = lifted
+                                            scaleY = lifted
+                                        }
+                                        .zIndex(if (dragVisualPx != 0f || dragVerticalPx != 0f) 3f else 0f)
+                                        .clip(RoundedCornerShape(5.dp))
+                                        .background(tint.copy(alpha = if (selectedLaneClipId == block.third.substringBefore("|")) 0.42f else 0.22f))
+                                        .border(if (selectedLaneClipId == block.third.substringBefore("|")) 2.dp else 1.dp,
+                                            tint.copy(alpha = 0.85f), RoundedCornerShape(5.dp))
+                                        .pointerInput(blockIndex, block.first, block.third, lanePixelsPerSecond) {
+                                            detectDragGesturesAfterLongPress(
+                                                onDragStart = { dragPx = 0f; dragVerticalPx = 0f; dragVisualPx = 0f; onSelect(blockIndex) },
+                                                onDragEnd = {
+                                                    val delta = (dragPx / (lanePixelsPerSecond * laneDensity.density) * 1000f).toLong()
+                                                    val vertical = dragVerticalPx / laneDensity.density
+                                                    dragVisualPx = 0f
+                                                    dragVerticalPx = 0f
+                                                    if (kotlin.math.abs(delta) >= 80L || kotlin.math.abs(vertical) >= 25f)
+                                                        onMove(blockIndex, delta, vertical)
+                                                    dragPx = 0f
+                                                },
+                                                onDragCancel = { dragPx = 0f; dragVerticalPx = 0f; dragVisualPx = 0f },
+                                                onDrag = { change, amount ->
+                                                    change.consume()
+                                                    dragPx += amount.x
+                                                    dragVerticalPx += amount.y
+                                                    dragVisualPx = dragPx
+                                                }
+                                            )
+                                        }
+                                        .clickable { onSelect(blockIndex) }
+                                        .padding(horizontal = 6.dp),
+                                    contentAlignment = Alignment.CenterStart
+                                ) {
+                                    if (label.startsWith("V")) {
+                                        val mediaParts = block.third.split("|")
+                                        val mediaUri = mediaParts.getOrNull(2).orEmpty()
+                                        val sourceInMs = mediaParts.getOrNull(3)?.toLongOrNull() ?: 0L
+                                        val sourceOutMs = mediaParts.getOrNull(4)?.toLongOrNull() ?: (sourceInMs + block.second)
+                                        val thumbnailFrames by produceState<List<android.graphics.Bitmap>>(emptyList(), mediaUri, sourceInMs, sourceOutMs) {
+                                            value = withContext(Dispatchers.IO) {
+                                                val frames = mutableListOf<android.graphics.Bitmap>()
+                                                val retriever = MediaMetadataRetriever()
+                                                try {
+                                                    if (mediaUri.isNotBlank()) {
+                                                        val parsed = Uri.parse(mediaUri)
+                                                        if (mediaUri.startsWith("content://") || mediaUri.startsWith("file://")) {
+                                                            retriever.setDataSource(context, parsed)
+                                                            listOf(0.12f, 0.5f, 0.88f).forEach { fraction ->
+                                                                retriever.getFrameAtTime(
+                                                                    (sourceInMs + ((sourceOutMs - sourceInMs).coerceAtLeast(0L) * fraction).toLong()) * 1000L,
+                                                                    MediaMetadataRetriever.OPTION_CLOSEST_SYNC
+                                                                )?.let { frames.add(it) }
+                                                            }
+                                                        }
+                                                    }
+                                                } catch (_: Exception) {
+                                                } finally {
+                                                    try { retriever.release() } catch (_: Exception) { }
+                                                }
+                                                frames
+                                            }
+                                        }
+                                        if (thumbnailFrames.isNotEmpty()) {
+                                            Row(Modifier.fillMaxSize()) {
+                                                thumbnailFrames.forEach { frame ->
+                                                    Image(frame.asImageBitmap(), null,
+                                                        Modifier.weight(1f).fillMaxHeight(),
+                                                        contentScale = ContentScale.Crop)
+                                                }
+                                            }
+                                        } else {
+                                            Text(block.third.substringAfter("|").substringBefore("|"),
+                                                color = Color.White, fontSize = 8.sp, maxLines = 1,
+                                                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp))
+                                        }
+                                    } else {
+                                        Text(block.third.substringAfter("|"), color = Color.White, fontSize = 8.sp, maxLines = 1,
+                                            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp))
+                                    }
+                                    var leftHandlePx = 0f
+                                    var rightHandlePx = 0f
+                                    Box(Modifier.align(Alignment.CenterStart).width(8.dp).fillMaxHeight()
+                                        .background(tint.copy(alpha = 0.95f))
+                                        .pointerInput(blockIndex, block.first, block.third) {
+                                            detectDragGesturesAfterLongPress(
+                                                onDragStart = { leftHandlePx = 0f; onSelect(blockIndex) },
+                                                onDragEnd = {
+                                                    val delta = (leftHandlePx / (lanePixelsPerSecond * laneDensity.density) * 1000f).toLong()
+                                                    if (kotlin.math.abs(delta) >= 40L) onTrimStart(blockIndex, delta)
+                                                    leftHandlePx = 0f
+                                                },
+                                                onDragCancel = { leftHandlePx = 0f },
+                                                onDrag = { change, amount -> change.consume(); leftHandlePx += amount.x }
+                                            )
+                                        })
+                                    Box(Modifier.align(Alignment.CenterEnd).width(8.dp).fillMaxHeight()
+                                        .background(tint.copy(alpha = 0.95f))
+                                        .pointerInput(blockIndex, block.second, block.third) {
+                                            detectDragGesturesAfterLongPress(
+                                                onDragStart = { rightHandlePx = 0f; onSelect(blockIndex) },
+                                                onDragEnd = {
+                                                    val delta = (rightHandlePx / (lanePixelsPerSecond * laneDensity.density) * 1000f).toLong()
+                                                    if (kotlin.math.abs(delta) >= 40L) onTrimEnd(blockIndex, delta)
+                                                    rightHandlePx = 0f
+                                                },
+                                                onDragCancel = { rightHandlePx = 0f },
+                                                onDrag = { change, amount -> change.consume(); rightHandlePx += amount.x }
+                                            )
+                                        })
+                                }
+                                previousEnd = block.first + block.second
+                            }
+                            Spacer(Modifier.width((total / 1000f * lanePixelsPerSecond + 100f).dp))
+                            }
+                            val playheadDp = (playhead / 1000f * lanePixelsPerSecond).dp -
+                                with(laneDensity) { timelineScrollState.value.toDp() }
+                            Box(Modifier.offset(x = playheadDp).width(2.dp).fillMaxHeight()
+                                .background(Color(0xFFFF5967)))
+                        }
+                    }
+                }
 
     @Composable
     private fun SmallAction(symbol: String, label: String, enabled: Boolean = true, action: () -> Unit) {
