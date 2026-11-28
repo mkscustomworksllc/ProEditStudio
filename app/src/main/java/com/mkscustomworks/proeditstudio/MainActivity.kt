@@ -18,6 +18,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -613,11 +614,17 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun setSelectedRotation(degrees: Float) {
-        if (selectedClip !in clipState.indices) return
         val rotation = ((degrees % 360f) + 360f) % 360f
-        if (clipState[selectedClip].rotationDegrees == rotation) return
+        val target = editorProject.videoTracks.flatten().firstOrNull { it.id == selectedLaneClipId }
+            ?: editorProject.videoTracks.firstOrNull()?.sortedBy { it.timelineStartMs }?.getOrNull(selectedClip)
+            ?: return
+        if (target.transform.rotationDegrees == rotation) return
         rememberUndo()
-        clipState[selectedClip] = clipState[selectedClip].copy(rotationDegrees = rotation)
+        editorProject = TimelineEngine.setVideoTransform(
+            editorProject, target.id, target.transform.copy(rotationDegrees = rotation)
+        )
+        projectHistory.commit(editorProject)
+        syncLegacyPrimaryClipsFromProject(target.id)
         applySelectedPreviewEffects()
         saveProject()
         status = "Clip rotation set to ${rotation.toInt()}°"
@@ -1802,6 +1809,18 @@ class MainActivity : ComponentActivity() {
             TimelineRenderPlanner.at(editorProject, playhead)
         }
         val selectedModelClip = editorProject.videoTracks.firstOrNull()?.sortedBy { it.timelineStartMs }?.getOrNull(selectedClip)
+        val previewAspectRatio = when (canvasRatio) {
+            "16:9" -> 16f / 9f
+            "9:16" -> 9f / 16f
+            "1:1" -> 1f
+            "4:5" -> 4f / 5f
+            "4:3" -> 4f / 3f
+            else -> {
+                val width = exo.videoSize.width
+                val height = exo.videoSize.height
+                if (width > 0 && height > 0) width.toFloat() / height.toFloat() else 16f / 9f
+            }
+        }
         val selectedFrameTransform = selectedModelClip?.let { model ->
             timelineFrame.video.firstOrNull { it.clip.id == model.id }?.transform
         } ?: selectedModelClip?.transform ?: Transform2D()
@@ -1918,7 +1937,7 @@ class MainActivity : ComponentActivity() {
                             setShutterBackgroundColor(android.graphics.Color.BLACK)
                         }
                     }, update = { it.player = exo },
-                        modifier = Modifier.fillMaxSize().graphicsLayer {
+                        modifier = Modifier.fillMaxHeight().aspectRatio(previewAspectRatio).graphicsLayer {
                             alpha = mainVideoOpacity
                             scaleX = selectedFrameTransform.scaleX
                             scaleY = selectedFrameTransform.scaleY
@@ -1973,7 +1992,7 @@ class MainActivity : ComponentActivity() {
                             color = Color(layer.colorArgb).copy(alpha = textFrame.opacity),
                             fontSize = layer.fontSizeSp.sp,
                             fontWeight = FontWeight.Bold,
-                            modifier = Modifier.align(Alignment.Center)
+                            modifier = Modifier.align(Alignment.Center).fillMaxHeight().aspectRatio(previewAspectRatio)
                                 .graphicsLayer {
                                     alpha = textFrame.opacity
                                     scaleX = layer.transform.scaleX
@@ -2707,13 +2726,14 @@ class MainActivity : ComponentActivity() {
                         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                             listOf("Original", "16:9", "9:16", "1:1", "4:5", "4:3").forEach { ratioName ->
                                 ToolAction(ratioName, true) {
+                                    rememberUndo()
                                     canvasRatio = ratioName
                                     saveProject()
-                                    status = "Canvas set to $ratioName · applied on export"
+                                    status = "Preview canvas changed to $ratioName"
                                 }
                             }
                         }
-                        Text("Aspect ratio is applied during export with center crop. Preview canvas framing and background controls are still pending.", color = Color(0xFF8993A1), fontSize = 10.sp)
+                        Text("The preview monitor now uses the selected canvas proportions. Source footage is fitted inside the canvas; use Adjust to zoom, rotate or crop the selected clip.", color = Color(0xFF8993A1), fontSize = 10.sp)
                     }
                 }
                 // Persistent editing tray: clip operations always target the selected canonical layer.
