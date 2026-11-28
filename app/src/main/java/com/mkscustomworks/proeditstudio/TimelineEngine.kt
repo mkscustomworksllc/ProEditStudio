@@ -67,6 +67,30 @@ object TimelineEngine {
         return if (found) project.changed(videoTracks = tracks) else project
     }
 
+    /**
+     * Reorders a primary-track clip by drop position. Main-track clips form a continuous
+     * sequence, so inserting a clip pushes the intervening clips rather than leaving overlaps.
+     * Secondary video tracks remain freely positioned and use moveVideo/moveVideoToTrack.
+     */
+    fun reorderVideo(project: EditorProject, clipId: String, proposedStartMs: Long): EditorProject {
+        val tracks = project.videoTracks.toMutableList()
+        val trackIndex = tracks.indexOfFirst { track -> track.any { it.id == clipId } }
+        if (trackIndex < 0) return project
+        val ordered = tracks[trackIndex].sortedBy { it.timelineStartMs }
+        val moving = ordered.firstOrNull { it.id == clipId } ?: return project
+        val remaining = ordered.filterNot { it.id == clipId }
+        val dropCenter = proposedStartMs.coerceAtLeast(0L) + moving.timelineLengthMs / 2L
+        val insertionIndex = remaining.indexOfFirst { other ->
+            dropCenter < other.timelineStartMs + other.timelineLengthMs / 2L
+        }.let { if (it < 0) remaining.size else it }
+        val reordered = remaining.toMutableList().apply { add(insertionIndex, moving) }
+        var cursor = ordered.minOfOrNull { it.timelineStartMs } ?: 0L
+        tracks[trackIndex] = reordered.map { clip ->
+            clip.copy(timelineStartMs = cursor).also { cursor += clip.timelineLengthMs }
+        }
+        return project.changed(videoTracks = tracks)
+    }
+
     fun trimVideo(project: EditorProject, clipId: String, sourceInMs: Long, sourceOutMs: Long): EditorProject {
         var found = false
         val tracks = project.videoTracks.map { track -> track.map { clip ->
