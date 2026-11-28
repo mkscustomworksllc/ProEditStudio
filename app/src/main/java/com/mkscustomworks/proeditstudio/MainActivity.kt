@@ -19,6 +19,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -1846,7 +1847,30 @@ class MainActivity : ComponentActivity() {
 
             // Large monitor / preview
             Box(Modifier.fillMaxWidth().weight(0.9f).heightIn(min = 150.dp, max = 340.dp).padding(horizontal = 12.dp, vertical = 5.dp)
-                .clip(RoundedCornerShape(8.dp)).background(Color.Black), contentAlignment = Alignment.Center) {
+                .clip(RoundedCornerShape(8.dp)).background(Color.Black)
+                .pointerInput(selectedLaneClipId) {
+                    while (true) {
+                        var changedByGesture = false
+                        detectTransformGestures { _, pan, zoomChange, rotationChange ->
+                            val target = editorProject.videoTracks.flatten().firstOrNull { it.id == selectedLaneClipId }
+                                ?: selectedModelClip
+                            if (target != null) {
+                                if (!changedByGesture) rememberUndo()
+                                changedByGesture = true
+                                val next = target.transform.copy(
+                                    x = (target.transform.x + pan.x / size.width.coerceAtLeast(1) * 2f).coerceIn(-2f, 2f),
+                                    y = (target.transform.y - pan.y / size.height.coerceAtLeast(1) * 2f).coerceIn(-2f, 2f),
+                                    scaleX = (target.transform.scaleX * zoomChange).coerceIn(0.05f, 10f),
+                                    scaleY = (target.transform.scaleY * zoomChange).coerceIn(0.05f, 10f),
+                                    rotationDegrees = target.transform.rotationDegrees + rotationChange
+                                )
+                                editorProject = TimelineEngine.setVideoTransform(editorProject, target.id, next)
+                                projectHistory.commit(editorProject)
+                                saveProject()
+                            }
+                        }
+                    }
+                }, contentAlignment = Alignment.Center) {
                 if (clipState.isEmpty()) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text("＋", color = Color(0xFF21D4A2), fontSize = 42.sp)
