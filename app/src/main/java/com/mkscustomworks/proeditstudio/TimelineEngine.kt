@@ -228,6 +228,32 @@ object TimelineEngine {
     fun deleteOverlay(project: EditorProject, layerId: String): EditorProject =
         project.changed(overlayLayers = project.overlayLayers.filterNot { it.id == layerId })
 
+    fun moveText(project: EditorProject, layerId: String, startMs: Long): EditorProject =
+        project.changed(textLayers = project.textLayers.map { layer ->
+            if (layer.id == layerId) layer.copy(timelineStartMs = startMs.coerceAtLeast(0L)) else layer
+        })
+
+    fun trimText(project: EditorProject, layerId: String, startMs: Long, durationMs: Long): EditorProject =
+        project.changed(textLayers = project.textLayers.map { layer ->
+            if (layer.id == layerId) layer.copy(
+                timelineStartMs = startMs.coerceAtLeast(0L),
+                durationMs = durationMs.coerceAtLeast(100L)
+            ) else layer
+        })
+
+    fun moveOverlay(project: EditorProject, layerId: String, startMs: Long): EditorProject =
+        project.changed(overlayLayers = project.overlayLayers.map { layer ->
+            if (layer.id == layerId) layer.copy(timelineStartMs = startMs.coerceAtLeast(0L)) else layer
+        })
+
+    fun trimOverlay(project: EditorProject, layerId: String, startMs: Long, durationMs: Long): EditorProject =
+        project.changed(overlayLayers = project.overlayLayers.map { layer ->
+            if (layer.id == layerId) layer.copy(
+                timelineStartMs = startMs.coerceAtLeast(0L),
+                durationMs = durationMs.coerceAtLeast(100L)
+            ) else layer
+        })
+
     /**
      * Reorders clips on their existing video track and recalculates contiguous timeline positions.
      * Existing outgoing transition overlaps are preserved; all clip source trims and effects remain
