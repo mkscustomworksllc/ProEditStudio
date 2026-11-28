@@ -208,6 +208,7 @@ private fun TimelineVideoLayer(
     )
 }
 
+// CapCut-inspired mobile workspace: compact monitor, timeline-first editing, and icon-based tool dock.
 class MainActivity : ComponentActivity() {
     private val clipState = mutableStateListOf<EditClip>()
     private val undoStates = ArrayDeque<EditorSnapshot>()
