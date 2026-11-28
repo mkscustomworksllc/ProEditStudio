@@ -74,7 +74,15 @@ object TimelineEngine {
                 found = true
                 val start = sourceInMs.coerceIn(0L, clip.sourceDurationMs)
                 val end = sourceOutMs.coerceIn(start, clip.sourceDurationMs)
-                clip.copy(sourceInMs = start, sourceOutMs = end)
+                val oldOffset = (start - clip.sourceInMs).coerceIn(0L, clip.sourceLengthMs)
+                val newLength = (end - start).coerceAtLeast(0L)
+                val activeSpeed = clip.speedAtSourceOffset(oldOffset)
+                val shiftedSpeedPoints = (
+                    listOf(SpeedPoint(0L, activeSpeed)) +
+                        clip.speedPoints.filter { it.timeMs > oldOffset && it.timeMs < oldOffset + newLength }
+                            .map { SpeedPoint(it.timeMs - oldOffset, it.multiplier) }
+                    ).distinctBy { it.timeMs }.sortedBy { it.timeMs }
+                clip.copy(sourceInMs = start, sourceOutMs = end, speedPoints = shiftedSpeedPoints)
             }
         } }
         return if (found) project.changed(videoTracks = tracks) else project
@@ -219,6 +227,34 @@ object TimelineEngine {
 
     fun deleteOverlay(project: EditorProject, layerId: String): EditorProject =
         project.changed(overlayLayers = project.overlayLayers.filterNot { it.id == layerId })
+
+    /**
+     * Reorders clips on their existing video track and recalculates contiguous timeline positions.
+     * Existing outgoing transition overlaps are preserved; all clip source trims and effects remain
+     * attached to their clip IDs.
+     */
+    fun reorderVideo(project: EditorProject, clipId: String, targetIndex: Int): EditorProject {
+        val trackIndex = project.videoTracks.indexOfFirst { track -> track.any { it.id == clipId } }
+        if (trackIndex < 0) return project
+        val ordered = project.videoTracks[trackIndex].sortedBy { it.timelineStartMs }.toMutableList()
+        val fromIndex = ordered.indexOfFirst { it.id == clipId }
+        if (fromIndex < 0) return project
+        val moving = ordered.removeAt(fromIndex)
+        ordered.add(targetIndex.coerceIn(0, ordered.size), moving)
+        if (ordered.size <= 1) return project
+        var cursor = ordered.first().timelineStartMs.coerceAtLeast(0L)
+        val positioned = ordered.mapIndexed { index, clip ->
+            val start = if (index == 0) cursor else {
+                val previous = ordered[index - 1]
+                (previous.timelineEndMs - if (previous.transitionOut == TransitionKind.NONE) 0L
+                    else previous.transitionDurationMs.coerceAtMost(previous.timelineLengthMs)).coerceAtLeast(0L)
+            }
+            clip.copy(timelineStartMs = start).also { cursor = it.timelineEndMs }
+        }
+        val tracks = project.videoTracks.toMutableList()
+        tracks[trackIndex] = positioned
+        return project.changed(videoTracks = tracks)
+    }
 
     fun moveVideoToTrack(project: EditorProject, clipId: String, targetTrack: Int, newStartMs: Long): EditorProject {
         require(targetTrack >= 0)
