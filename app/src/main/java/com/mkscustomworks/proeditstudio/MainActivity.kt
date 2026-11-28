@@ -1781,7 +1781,7 @@ class MainActivity : ComponentActivity() {
                         timelinePlaybackActive = false
                     }
                     globalPosition.coerceAtMost(projectEnd)
-                }
+                } else playhead
                 delay(100L)
             }
         }
