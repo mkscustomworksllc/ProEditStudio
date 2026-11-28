@@ -2043,7 +2043,9 @@ class MainActivity : ComponentActivity() {
                     tint: Color,
                     blocks: List<Triple<Long, Long, String>>,
                     onSelect: (Int) -> Unit,
-                    onMove: (Int, Long) -> Unit
+                    onMove: (Int, Long) -> Unit,
+                    onTrimStart: (Int, Long) -> Unit,
+                    onTrimEnd: (Int, Long) -> Unit
                 ) {
                     Row(
                         Modifier.fillMaxWidth().height(44.dp).padding(horizontal = 8.dp, vertical = 2.dp),
@@ -2086,7 +2088,38 @@ class MainActivity : ComponentActivity() {
                                         .padding(horizontal = 6.dp),
                                     contentAlignment = Alignment.CenterStart
                                 ) {
-                                    Text(block.third.substringAfter("|"), color = Color.White, fontSize = 8.sp, maxLines = 1)
+                                    Text(block.third.substringAfter("|"), color = Color.White, fontSize = 8.sp, maxLines = 1,
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp))
+                                    var leftHandlePx = 0f
+                                    var rightHandlePx = 0f
+                                    Box(Modifier.align(Alignment.CenterStart).width(8.dp).fillMaxHeight()
+                                        .background(tint.copy(alpha = 0.95f))
+                                        .pointerInput(blockIndex, block.first, block.third) {
+                                            detectDragGesturesAfterLongPress(
+                                                onDragStart = { leftHandlePx = 0f; onSelect(blockIndex) },
+                                                onDragEnd = {
+                                                    val delta = (leftHandlePx / (lanePixelsPerSecond * laneDensity.density) * 1000f).toLong()
+                                                    if (kotlin.math.abs(delta) >= 40L) onTrimStart(blockIndex, delta)
+                                                    leftHandlePx = 0f
+                                                },
+                                                onDragCancel = { leftHandlePx = 0f },
+                                                onDrag = { change, amount -> change.consume(); leftHandlePx += amount.x }
+                                            )
+                                        })
+                                    Box(Modifier.align(Alignment.CenterEnd).width(8.dp).fillMaxHeight()
+                                        .background(tint.copy(alpha = 0.95f))
+                                        .pointerInput(blockIndex, block.second, block.third) {
+                                            detectDragGesturesAfterLongPress(
+                                                onDragStart = { rightHandlePx = 0f; onSelect(blockIndex) },
+                                                onDragEnd = {
+                                                    val delta = (rightHandlePx / (lanePixelsPerSecond * laneDensity.density) * 1000f).toLong()
+                                                    if (kotlin.math.abs(delta) >= 40L) onTrimEnd(blockIndex, delta)
+                                                    rightHandlePx = 0f
+                                                },
+                                                onDragCancel = { rightHandlePx = 0f },
+                                                onDrag = { change, amount -> change.consume(); rightHandlePx += amount.x }
+                                            )
+                                        })
                                 }
                                 previousEnd = block.first + block.second
                             }
@@ -2110,6 +2143,14 @@ class MainActivity : ComponentActivity() {
                             editorProject = TimelineEngine.moveVideo(editorProject, clip.id, TimelineEngine.snapPosition(editorProject, clip.timelineStartMs + delta, 120L, clip.id))
                             projectHistory.commit(editorProject); syncLegacyPrimaryClipsFromProject(clip.id); saveProject()
                             playhead = (clip.timelineStartMs + delta).coerceAtLeast(0L)
+                        } },
+                        onTrimStart = { blockIndex, delta -> track.sortedBy { it.timelineStartMs }.getOrNull(blockIndex)?.let { clip ->
+                            rememberUndo(); editorProject = TimelineEngine.trimVideoStartEdge(editorProject, clip.id, delta)
+                            projectHistory.commit(editorProject); syncLegacyPrimaryClipsFromProject(clip.id); saveProject()
+                        } },
+                        onTrimEnd = { blockIndex, delta -> track.sortedBy { it.timelineStartMs }.getOrNull(blockIndex)?.let { clip ->
+                            rememberUndo(); editorProject = TimelineEngine.trimVideoEndEdge(editorProject, clip.id, delta)
+                            projectHistory.commit(editorProject); syncLegacyPrimaryClipsFromProject(clip.id); saveProject()
                         } }
                     )
                 }
@@ -2132,7 +2173,15 @@ class MainActivity : ComponentActivity() {
                                 editorProject = TimelineEngine.moveAudio(editorProject, clip.id, TimelineEngine.snapPosition(editorProject, clip.timelineStartMs + delta, 120L, clip.id))
                                 projectHistory.commit(editorProject); saveProject(); playhead = (clip.timelineStartMs + delta).coerceAtLeast(0L)
                             }
-                        }
+                        },
+                        onTrimStart = { blockIndex, delta -> track.sortedBy { it.timelineStartMs }.getOrNull(blockIndex)?.let { clip ->
+                            rememberUndo(); editorProject = TimelineEngine.trimAudioStartEdge(editorProject, clip.id, delta)
+                            projectHistory.commit(editorProject); saveProject()
+                        } },
+                        onTrimEnd = { blockIndex, delta -> track.sortedBy { it.timelineStartMs }.getOrNull(blockIndex)?.let { clip ->
+                            rememberUndo(); editorProject = TimelineEngine.trimAudioEndEdge(editorProject, clip.id, delta)
+                            projectHistory.commit(editorProject); saveProject()
+                        } }
                     )
                 }
                 editorProject.textLayers.sortedBy { it.timelineStartMs }.let { layers ->
@@ -2147,6 +2196,14 @@ class MainActivity : ComponentActivity() {
                             rememberUndo()
                             editorProject = TimelineEngine.moveText(editorProject, it.id, TimelineEngine.snapPosition(editorProject, it.timelineStartMs + delta, 120L, it.id))
                             projectHistory.commit(editorProject); saveProject(); playhead = (it.timelineStartMs + delta).coerceAtLeast(0L)
+                        } },
+                        onTrimStart = { blockIndex, delta -> layers.getOrNull(blockIndex)?.let {
+                            rememberUndo(); editorProject = TimelineEngine.trimTextStartEdge(editorProject, it.id, delta)
+                            projectHistory.commit(editorProject); saveProject()
+                        } },
+                        onTrimEnd = { blockIndex, delta -> layers.getOrNull(blockIndex)?.let {
+                            rememberUndo(); editorProject = TimelineEngine.trimTextEndEdge(editorProject, it.id, delta)
+                            projectHistory.commit(editorProject); saveProject()
                         } }
                     )
                 }
@@ -2162,6 +2219,14 @@ class MainActivity : ComponentActivity() {
                             rememberUndo()
                             editorProject = TimelineEngine.moveOverlay(editorProject, it.id, TimelineEngine.snapPosition(editorProject, it.timelineStartMs + delta, 120L, it.id))
                             projectHistory.commit(editorProject); saveProject(); playhead = (it.timelineStartMs + delta).coerceAtLeast(0L)
+                        } },
+                        onTrimStart = { blockIndex, delta -> layers.getOrNull(blockIndex)?.let {
+                            rememberUndo(); editorProject = TimelineEngine.trimOverlayStartEdge(editorProject, it.id, delta)
+                            projectHistory.commit(editorProject); saveProject()
+                        } },
+                        onTrimEnd = { blockIndex, delta -> layers.getOrNull(blockIndex)?.let {
+                            rememberUndo(); editorProject = TimelineEngine.trimOverlayEndEdge(editorProject, it.id, delta)
+                            projectHistory.commit(editorProject); saveProject()
                         } }
                     )
                 }
