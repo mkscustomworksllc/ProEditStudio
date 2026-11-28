@@ -83,6 +83,38 @@ class TimelineEngineTest {
         assertEquals(2_500L, clips[1].timelineLengthMs)
     }
 
+
+    @Test fun trimmingVideoShiftsSpeedCurveIntoNewSourceCoordinateSpace() {
+        val clip = VideoClip(
+            sourceUri = "content://video/trim-speed",
+            sourceDurationMs = 10_000L,
+            sourceInMs = 1_000L,
+            sourceOutMs = 9_000L,
+            speedPoints = listOf(SpeedPoint(0L, 1f), SpeedPoint(3_000L, 2f), SpeedPoint(6_000L, 0.5f))
+        )
+        val trimmed = TimelineEngine.trimVideo(EditorProject(videoTracks = listOf(listOf(clip))), clip.id, 4_000L, 8_000L)
+            .videoTracks.single().single()
+        assertEquals(listOf(0L, 3_000L), trimmed.speedPoints.map { it.timeMs })
+        assertEquals(2f, trimmed.speedPoints.first().multiplier, 0.001f)
+        assertEquals(0.5f, trimmed.speedPoints.last().multiplier, 0.001f)
+        assertEquals(3_500L, trimmed.timelineLengthMs)
+    }
+
+    @Test fun reorderingVideoUpdatesTimelinePositionsAndKeepsTransitionOverlap() {
+        val first = VideoClip(sourceUri = "content://video/reorder-a", sourceDurationMs = 1_000L,
+            transitionOut = TransitionKind.DISSOLVE, transitionDurationMs = 200L)
+        val second = VideoClip(sourceUri = "content://video/reorder-b", sourceDurationMs = 1_000L, timelineStartMs = 800L)
+        val third = VideoClip(sourceUri = "content://video/reorder-c", sourceDurationMs = 1_000L, timelineStartMs = 1_800L)
+        val base = EditorProject(videoTracks = listOf(listOf(first, second, third)))
+        val reordered = TimelineEngine.reorderVideo(base, second.id, 0).videoTracks.single().sortedBy { it.timelineStartMs }
+        assertEquals(second.id, reordered[0].id)
+        assertEquals(first.id, reordered[1].id)
+        assertEquals(third.id, reordered[2].id)
+        assertEquals(0L, reordered[0].timelineStartMs)
+        assertEquals(1_000L, reordered[1].timelineStartMs)
+        assertEquals(1_800L, reordered[2].timelineStartMs)
+    }
+
     @Test fun speedCurveIntegratesTimelineAndMapsTimelineOffsetsToSource() {
         val clip = VideoClip(
             sourceUri = "content://video/curve",
