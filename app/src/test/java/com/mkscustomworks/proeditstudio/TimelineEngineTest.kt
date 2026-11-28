@@ -423,4 +423,16 @@ class TimelineEngineTest {
         assertEquals(1, base.textLayers.size)
         assertEquals(1, base.overlayLayers.size)
     }
+
+    @Test fun splitTextAndOverlayCreateIndependentTimelineSegments() {
+        val title = TextLayer(text = "Title", timelineStartMs = 1_000L, durationMs = 2_000L)
+        val image = OverlayLayer(sourceUri = "content://image/split", timelineStartMs = 2_000L, durationMs = 2_000L)
+        val project = EditorProject(textLayers = listOf(title), overlayLayers = listOf(image))
+        val splitText = TimelineEngine.splitText(project, title.id, 2_000L)
+        assertEquals(listOf(1_000L, 2_000L), splitText.textLayers.sortedBy { it.timelineStartMs }.map { it.timelineStartMs })
+        assertEquals(listOf(1_000L, 1_000L), splitText.textLayers.map { it.durationMs })
+        val splitOverlay = TimelineEngine.splitOverlay(project, image.id, 3_000L)
+        assertEquals(listOf(2_000L, 3_000L), splitOverlay.overlayLayers.sortedBy { it.timelineStartMs }.map { it.timelineStartMs })
+        assertEquals(listOf(1_000L, 1_000L), splitOverlay.overlayLayers.map { it.durationMs })
+    }
 }
