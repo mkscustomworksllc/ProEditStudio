@@ -254,6 +254,26 @@ object TimelineEngine {
             ) else layer
         })
 
+    fun splitText(project: EditorProject, layerId: String, atMs: Long): EditorProject {
+        val layer = project.textLayers.firstOrNull { it.id == layerId } ?: return project
+        if (atMs <= layer.timelineStartMs || atMs >= layer.timelineStartMs + layer.durationMs) return project
+        val left = atMs - layer.timelineStartMs
+        val right = layer.durationMs - left
+        val second = layer.copy(id = UUID.randomUUID().toString(), timelineStartMs = atMs, durationMs = right)
+        return project.changed(textLayers = project.textLayers.filterNot { it.id == layerId } +
+            layer.copy(durationMs = left) + second)
+    }
+
+    fun splitOverlay(project: EditorProject, layerId: String, atMs: Long): EditorProject {
+        val layer = project.overlayLayers.firstOrNull { it.id == layerId } ?: return project
+        if (atMs <= layer.timelineStartMs || atMs >= layer.timelineStartMs + layer.durationMs) return project
+        val left = atMs - layer.timelineStartMs
+        val right = layer.durationMs - left
+        val second = layer.copy(id = UUID.randomUUID().toString(), timelineStartMs = atMs, durationMs = right)
+        return project.changed(overlayLayers = project.overlayLayers.filterNot { it.id == layerId } +
+            layer.copy(durationMs = left) + second)
+    }
+
     /**
      * Reorders clips on their existing video track and recalculates contiguous timeline positions.
      * Existing outgoing transition overlaps are preserved; all clip source trims and effects remain
