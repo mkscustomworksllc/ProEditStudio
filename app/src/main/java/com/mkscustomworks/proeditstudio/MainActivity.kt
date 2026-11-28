@@ -2022,123 +2022,86 @@ class MainActivity : ComponentActivity() {
                         .toInt().coerceIn(0, timelineScrollState.maxValue)
                     timelineScrollState.animateScrollTo(desired)
                 }
-                editorProject.videoTracks.forEachIndexed { trackIndex, track ->
-                    TimelineLane(
-                        context, timelineScrollState, lanePixelsPerSecond, laneDensity, total, playhead, selectedLaneClipId,
-                        "V${trackIndex + 1}", if (trackIndex == 0) Color(0xFF4FA8F5) else Color(0xFFB69AF0),
-                        track.sortedBy { it.timelineStartMs }.map { clip ->
-                            Triple(clip.timelineStartMs, clip.timelineLengthMs, "${clip.id}|${clip.sourceUri.substringAfterLast('/').take(12)}|${clip.sourceUri}|${clip.sourceInMs}|${clip.sourceOutMs}")
-                        },
-                        onSelect = { blockIndex -> track.sortedBy { it.timelineStartMs }.getOrNull(blockIndex)?.let { clip ->
+                TimelineTracks(
+                    project = editorProject,
+                    context = context,
+                    scrollState = timelineScrollState,
+                    pixelsPerSecond = lanePixelsPerSecond,
+                    density = laneDensity,
+                    total = total,
+                    playhead = playhead,
+                    selectedClipId = selectedLaneClipId
+                ) { action, clipId, trackIndex, delta, vertical ->
+                    when (action) {
+                        "selectVideo" -> editorProject.videoTracks.getOrNull(trackIndex)?.firstOrNull { it.id == clipId }?.let { clip ->
                             selectedLaneType = "Video"; selectedLaneClipId = clip.id; selectedLaneTrack = trackIndex
                             selectedPipClipId = if (trackIndex > 0) clip.id else null
                             playhead = clip.timelineStartMs; seekTimeline(clip.timelineStartMs); activeTool = "Edit"
                             status = "Selected video clip on V${trackIndex + 1}"
-                        } },
-                        onMove = { blockIndex, delta, verticalDp -> track.sortedBy { it.timelineStartMs }.getOrNull(blockIndex)?.let { clip ->
+                        }
+                        "moveVideo" -> editorProject.videoTracks.getOrNull(trackIndex)?.firstOrNull { it.id == clipId }?.let { clip ->
                             rememberUndo()
-                            val targetTrack = (trackIndex + (verticalDp / 44f).toInt()).coerceIn(0, 7)
-                            val snappedStart = TimelineEngine.snapPosition(editorProject, clip.timelineStartMs + delta, 120L, clip.id)
+                            val targetTrack = (trackIndex + (vertical / 44f).toInt()).coerceIn(0, 7)
+                            val snapped = TimelineEngine.snapPosition(editorProject, clip.timelineStartMs + delta, 120L, clip.id)
                             editorProject = when {
-                                targetTrack != trackIndex ->
-                                    TimelineEngine.moveVideoToTrack(editorProject, clip.id, targetTrack, snappedStart)
-                                trackIndex == 0 ->
-                                    TimelineEngine.reorderVideo(editorProject, clip.id, snappedStart)
-                                else ->
-                                    TimelineEngine.moveVideo(editorProject, clip.id, snappedStart, ripple = rippleEditMode)
+                                targetTrack != trackIndex -> TimelineEngine.moveVideoToTrack(editorProject, clip.id, targetTrack, snapped)
+                                trackIndex == 0 -> TimelineEngine.reorderVideo(editorProject, clip.id, snapped)
+                                else -> TimelineEngine.moveVideo(editorProject, clip.id, snapped, ripple = rippleEditMode)
                             }
                             selectedLaneTrack = targetTrack
                             projectHistory.commit(editorProject); syncLegacyPrimaryClipsFromProject(clip.id); saveProject()
-                            playhead = snappedStart
-                        } },
-                        onTrimStart = { blockIndex, delta -> track.sortedBy { it.timelineStartMs }.getOrNull(blockIndex)?.let { clip ->
-                            rememberUndo(); editorProject = TimelineEngine.trimVideoStartEdge(editorProject, clip.id, delta)
-                            projectHistory.commit(editorProject); syncLegacyPrimaryClipsFromProject(clip.id); saveProject()
-                        } },
-                        onTrimEnd = { blockIndex, delta -> track.sortedBy { it.timelineStartMs }.getOrNull(blockIndex)?.let { clip ->
-                            rememberUndo(); editorProject = TimelineEngine.trimVideoEndEdge(editorProject, clip.id, delta)
-                            projectHistory.commit(editorProject); syncLegacyPrimaryClipsFromProject(clip.id); saveProject()
-                        } }
-                    )
-                }
-                editorProject.audioTracks.forEachIndexed { trackIndex, track ->
-                    TimelineLane(
-                        context, timelineScrollState, lanePixelsPerSecond, laneDensity, total, playhead, selectedLaneClipId,
-                        "A${trackIndex + 1}", Color(0xFF55C99A),
-                        track.sortedBy { it.timelineStartMs }.map { clip ->
-                            Triple(clip.timelineStartMs, clip.sourceLengthMs, "${clip.id}|${clip.sourceUri.substringAfterLast('/').take(12)}")
-                        },
-                        onSelect = { blockIndex ->
-                            track.sortedBy { it.timelineStartMs }.getOrNull(blockIndex)?.let { clip ->
-                                selectedLaneType = "Audio"; selectedLaneClipId = clip.id; selectedLaneTrack = trackIndex
-                                playhead = clip.timelineStartMs; seekTimeline(clip.timelineStartMs); activeTool = "Audio"
-                                status = "Selected audio clip · ${timeText(clip.timelineStartMs)}"
-                            }
-                        },
-                        onMove = { blockIndex, delta, _ ->
-                            track.sortedBy { it.timelineStartMs }.getOrNull(blockIndex)?.let { clip ->
-                                rememberUndo()
-                                editorProject = TimelineEngine.moveAudio(editorProject, clip.id, TimelineEngine.snapPosition(editorProject, clip.timelineStartMs + delta, 120L, clip.id))
-                                projectHistory.commit(editorProject); saveProject(); playhead = (clip.timelineStartMs + delta).coerceAtLeast(0L)
-                            }
-                        },
-                        onTrimStart = { blockIndex, delta -> track.sortedBy { it.timelineStartMs }.getOrNull(blockIndex)?.let { clip ->
-                            rememberUndo(); editorProject = TimelineEngine.trimAudioStartEdge(editorProject, clip.id, delta)
-                            projectHistory.commit(editorProject); saveProject()
-                        } },
-                        onTrimEnd = { blockIndex, delta -> track.sortedBy { it.timelineStartMs }.getOrNull(blockIndex)?.let { clip ->
-                            rememberUndo(); editorProject = TimelineEngine.trimAudioEndEdge(editorProject, clip.id, delta)
-                            projectHistory.commit(editorProject); saveProject()
-                        } }
-                    )
-                }
-                editorProject.textLayers.sortedBy { it.timelineStartMs }.let { layers ->
-                    if (layers.isNotEmpty()) TimelineLane(
-                        context, timelineScrollState, lanePixelsPerSecond, laneDensity, total, playhead, selectedLaneClipId,
-                        "TEXT", Color(0xFFE3B85C),
-                        layers.map { Triple(it.timelineStartMs, it.durationMs, "${it.id}|T · ${it.text.take(16)}") },
-                        onSelect = { blockIndex -> layers.getOrNull(blockIndex)?.let {
-                            selectedLaneType = "Text"; selectedLaneClipId = it.id; activeTool = "Text"
-                            playhead = it.timelineStartMs; seekTimeline(it.timelineStartMs); status = "Selected text layer"
-                        } },
-                        onMove = { blockIndex, delta, _ -> layers.getOrNull(blockIndex)?.let {
+                            playhead = snapped
+                        }
+                        "trimVideoStart", "trimVideoEnd" -> editorProject.videoTracks.flatten().firstOrNull { it.id == clipId }?.let { clip ->
                             rememberUndo()
-                            editorProject = TimelineEngine.moveText(editorProject, it.id, TimelineEngine.snapPosition(editorProject, it.timelineStartMs + delta, 120L, it.id))
-                            projectHistory.commit(editorProject); saveProject(); playhead = (it.timelineStartMs + delta).coerceAtLeast(0L)
-                        } },
-                        onTrimStart = { blockIndex, delta -> layers.getOrNull(blockIndex)?.let {
-                            rememberUndo(); editorProject = TimelineEngine.trimTextStartEdge(editorProject, it.id, delta)
-                            projectHistory.commit(editorProject); saveProject()
-                        } },
-                        onTrimEnd = { blockIndex, delta -> layers.getOrNull(blockIndex)?.let {
-                            rememberUndo(); editorProject = TimelineEngine.trimTextEndEdge(editorProject, it.id, delta)
-                            projectHistory.commit(editorProject); saveProject()
-                        } }
-                    )
-                }
-                editorProject.overlayLayers.sortedBy { it.timelineStartMs }.let { layers ->
-                    if (layers.isNotEmpty()) TimelineLane(
-                        context, timelineScrollState, lanePixelsPerSecond, laneDensity, total, playhead, selectedLaneClipId,
-                        "OVER", Color(0xFFB69AF0),
-                        layers.map { Triple(it.timelineStartMs, it.durationMs, "${it.id}|▧ Overlay") },
-                        onSelect = { blockIndex -> layers.getOrNull(blockIndex)?.let {
-                            selectedLaneType = "Overlay"; selectedLaneClipId = it.id; activeTool = "Overlay"
-                            playhead = it.timelineStartMs; seekTimeline(it.timelineStartMs); status = "Selected image overlay layer"
-                        } },
-                        onMove = { blockIndex, delta, _ -> layers.getOrNull(blockIndex)?.let {
+                            editorProject = if (action == "trimVideoStart") TimelineEngine.trimVideoStartEdge(editorProject, clip.id, delta)
+                                else TimelineEngine.trimVideoEndEdge(editorProject, clip.id, delta)
+                            projectHistory.commit(editorProject); syncLegacyPrimaryClipsFromProject(clip.id); saveProject()
+                        }
+                        "selectAudio" -> editorProject.audioTracks.getOrNull(trackIndex)?.firstOrNull { it.id == clipId }?.let { clip ->
+                            selectedLaneType = "Audio"; selectedLaneClipId = clip.id; selectedLaneTrack = trackIndex
+                            playhead = clip.timelineStartMs; seekTimeline(clip.timelineStartMs); activeTool = "Audio"
+                            status = "Selected audio clip · ${timeText(clip.timelineStartMs)}"
+                        }
+                        "moveAudio", "trimAudioStart", "trimAudioEnd" -> editorProject.audioTracks.flatten().firstOrNull { it.id == clipId }?.let { clip ->
                             rememberUndo()
-                            editorProject = TimelineEngine.moveOverlay(editorProject, it.id, TimelineEngine.snapPosition(editorProject, it.timelineStartMs + delta, 120L, it.id))
-                            projectHistory.commit(editorProject); saveProject(); playhead = (it.timelineStartMs + delta).coerceAtLeast(0L)
-                        } },
-                        onTrimStart = { blockIndex, delta -> layers.getOrNull(blockIndex)?.let {
-                            rememberUndo(); editorProject = TimelineEngine.trimOverlayStartEdge(editorProject, it.id, delta)
+                            editorProject = when (action) {
+                                "moveAudio" -> TimelineEngine.moveAudio(editorProject, clip.id, TimelineEngine.snapPosition(editorProject, clip.timelineStartMs + delta, 120L, clip.id))
+                                "trimAudioStart" -> TimelineEngine.trimAudioStartEdge(editorProject, clip.id, delta)
+                                else -> TimelineEngine.trimAudioEndEdge(editorProject, clip.id, delta)
+                            }
                             projectHistory.commit(editorProject); saveProject()
-                        } },
-                        onTrimEnd = { blockIndex, delta -> layers.getOrNull(blockIndex)?.let {
-                            rememberUndo(); editorProject = TimelineEngine.trimOverlayEndEdge(editorProject, it.id, delta)
+                            if (action == "moveAudio") playhead = (clip.timelineStartMs + delta).coerceAtLeast(0L)
+                        }
+                        "selectText" -> editorProject.textLayers.firstOrNull { it.id == clipId }?.let { layer ->
+                            selectedLaneType = "Text"; selectedLaneClipId = layer.id; activeTool = "Text"
+                            playhead = layer.timelineStartMs; seekTimeline(layer.timelineStartMs); status = "Selected text layer"
+                        }
+                        "moveText", "trimTextStart", "trimTextEnd" -> editorProject.textLayers.firstOrNull { it.id == clipId }?.let { layer ->
+                            rememberUndo()
+                            editorProject = when (action) {
+                                "moveText" -> TimelineEngine.moveText(editorProject, layer.id, TimelineEngine.snapPosition(editorProject, layer.timelineStartMs + delta, 120L, layer.id))
+                                "trimTextStart" -> TimelineEngine.trimTextStartEdge(editorProject, layer.id, delta)
+                                else -> TimelineEngine.trimTextEndEdge(editorProject, layer.id, delta)
+                            }
                             projectHistory.commit(editorProject); saveProject()
-                        } }
-                    )
+                            if (action == "moveText") playhead = (layer.timelineStartMs + delta).coerceAtLeast(0L)
+                        }
+                        "selectOverlay" -> editorProject.overlayLayers.firstOrNull { it.id == clipId }?.let { layer ->
+                            selectedLaneType = "Overlay"; selectedLaneClipId = layer.id; activeTool = "Overlay"
+                            playhead = layer.timelineStartMs; seekTimeline(layer.timelineStartMs); status = "Selected image overlay layer"
+                        }
+                        "moveOverlay", "trimOverlayStart", "trimOverlayEnd" -> editorProject.overlayLayers.firstOrNull { it.id == clipId }?.let { layer ->
+                            rememberUndo()
+                            editorProject = when (action) {
+                                "moveOverlay" -> TimelineEngine.moveOverlay(editorProject, layer.id, TimelineEngine.snapPosition(editorProject, layer.timelineStartMs + delta, 120L, layer.id))
+                                "trimOverlayStart" -> TimelineEngine.trimOverlayStartEdge(editorProject, layer.id, delta)
+                                else -> TimelineEngine.trimOverlayEndEdge(editorProject, layer.id, delta)
+                            }
+                            projectHistory.commit(editorProject); saveProject()
+                            if (action == "moveOverlay") playhead = (layer.timelineStartMs + delta).coerceAtLeast(0L)
+                        }
+                    }
                 }
                 val selectedPip = editorProject.videoTracks.drop(1).flatten().firstOrNull { it.id == selectedPipClipId }
                 if (selectedPip != null) {
@@ -2882,6 +2845,59 @@ class MainActivity : ComponentActivity() {
                 }
             )
         }
+    }
+
+
+    @Composable
+    private fun TimelineTracks(
+        project: EditorProject,
+        context: android.content.Context,
+        scrollState: androidx.compose.foundation.ScrollState,
+        pixelsPerSecond: Float,
+        density: androidx.compose.ui.unit.Density,
+        total: Long,
+        playhead: Long,
+        selectedClipId: String?,
+        onAction: (String, String, Int, Long, Float) -> Unit
+    ) {
+        project.videoTracks.forEachIndexed { trackIndex, track ->
+            val clips = track.sortedBy { it.timelineStartMs }
+            TimelineLane(context, scrollState, pixelsPerSecond, density, total, playhead, selectedClipId,
+                "V${trackIndex + 1}", if (trackIndex == 0) Color(0xFF4FA8F5) else Color(0xFFB69AF0),
+                clips.map { Triple(it.timelineStartMs, it.timelineLengthMs, "${it.id}|${it.sourceUri.substringAfterLast('/').take(12)}|${it.sourceUri}|${it.sourceInMs}|${it.sourceOutMs}") },
+                onSelect = { i -> clips.getOrNull(i)?.let { onAction("selectVideo", it.id, trackIndex, 0L, 0f) } },
+                onMove = { i, delta, vertical -> clips.getOrNull(i)?.let { onAction("moveVideo", it.id, trackIndex, delta, vertical) } },
+                onTrimStart = { i, delta -> clips.getOrNull(i)?.let { onAction("trimVideoStart", it.id, trackIndex, delta, 0f) } },
+                onTrimEnd = { i, delta -> clips.getOrNull(i)?.let { onAction("trimVideoEnd", it.id, trackIndex, delta, 0f) } }
+            )
+        }
+        project.audioTracks.forEachIndexed { trackIndex, track ->
+            val clips = track.sortedBy { it.timelineStartMs }
+            TimelineLane(context, scrollState, pixelsPerSecond, density, total, playhead, selectedClipId,
+                "A${trackIndex + 1}", Color(0xFF55C99A),
+                clips.map { Triple(it.timelineStartMs, it.sourceLengthMs, "${it.id}|${it.sourceUri.substringAfterLast('/').take(12)}") },
+                onSelect = { i -> clips.getOrNull(i)?.let { onAction("selectAudio", it.id, trackIndex, 0L, 0f) } },
+                onMove = { i, delta, _ -> clips.getOrNull(i)?.let { onAction("moveAudio", it.id, trackIndex, delta, 0f) } },
+                onTrimStart = { i, delta -> clips.getOrNull(i)?.let { onAction("trimAudioStart", it.id, trackIndex, delta, 0f) } },
+                onTrimEnd = { i, delta -> clips.getOrNull(i)?.let { onAction("trimAudioEnd", it.id, trackIndex, delta, 0f) } }
+            )
+        }
+        val texts = project.textLayers.sortedBy { it.timelineStartMs }
+        if (texts.isNotEmpty()) TimelineLane(context, scrollState, pixelsPerSecond, density, total, playhead, selectedClipId,
+            "TEXT", Color(0xFFE3B85C), texts.map { Triple(it.timelineStartMs, it.durationMs, "${it.id}|T · ${it.text.take(16)}") },
+            onSelect = { i -> texts.getOrNull(i)?.let { onAction("selectText", it.id, 0, 0L, 0f) } },
+            onMove = { i, delta, _ -> texts.getOrNull(i)?.let { onAction("moveText", it.id, 0, delta, 0f) } },
+            onTrimStart = { i, delta -> texts.getOrNull(i)?.let { onAction("trimTextStart", it.id, 0, delta, 0f) } },
+            onTrimEnd = { i, delta -> texts.getOrNull(i)?.let { onAction("trimTextEnd", it.id, 0, delta, 0f) } }
+        )
+        val overlays = project.overlayLayers.sortedBy { it.timelineStartMs }
+        if (overlays.isNotEmpty()) TimelineLane(context, scrollState, pixelsPerSecond, density, total, playhead, selectedClipId,
+            "OVER", Color(0xFFB69AF0), overlays.map { Triple(it.timelineStartMs, it.durationMs, "${it.id}|▧ Overlay") },
+            onSelect = { i -> overlays.getOrNull(i)?.let { onAction("selectOverlay", it.id, 0, 0L, 0f) } },
+            onMove = { i, delta, _ -> overlays.getOrNull(i)?.let { onAction("moveOverlay", it.id, 0, delta, 0f) } },
+            onTrimStart = { i, delta -> overlays.getOrNull(i)?.let { onAction("trimOverlayStart", it.id, 0, delta, 0f) } },
+            onTrimEnd = { i, delta -> overlays.getOrNull(i)?.let { onAction("trimOverlayEnd", it.id, 0, delta, 0f) } }
+        )
     }
 
     @Composable
