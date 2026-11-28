@@ -81,7 +81,7 @@ object TimelineEngine {
         val remaining = ordered.filterNot { it.id == clipId }
         val dropCenter = proposedStartMs.coerceAtLeast(0L) + moving.timelineLengthMs / 2L
         val insertionIndex = remaining.indexOfFirst { other ->
-            dropCenter < other.timelineStartMs + other.timelineLengthMs / 2L
+            dropCenter <= other.timelineStartMs + other.timelineLengthMs / 2L
         }.let { if (it < 0) remaining.size else it }
         val reordered = remaining.toMutableList().apply { add(insertionIndex, moving) }
         var cursor = ordered.minOfOrNull { it.timelineStartMs } ?: 0L
