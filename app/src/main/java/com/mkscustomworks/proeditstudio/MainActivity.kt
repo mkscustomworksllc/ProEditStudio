@@ -1365,18 +1365,23 @@ class MainActivity : ComponentActivity() {
         }
 
         project.audioTracks.flatten().forEachIndexed { index, clip ->
-            if (clip.muted || clip.volume <= 0f || clip.sourceLengthMs <= 0L) return@forEachIndexed
-            val source = MediaItem.Builder().setUri(Uri.parse(clip.sourceUri))
-                .setClippingConfiguration(MediaItem.ClippingConfiguration.Builder()
-                    .setStartPositionMs(clip.sourceInMs).setEndPositionMs(clip.sourceOutMs).build()).build()
-            val audioItem = EditedMediaItem.Builder(source).setRemoveVideo(true)
-                .setEffects(androidx.media3.transformer.Effects(
-                    createAudioProcessors(clip.volume, clip.fadeInMs, clip.fadeOutMs, clip.sourceLengthMs),
-                    emptyList()
-                )).build()
+            if (clip.muted || clip.sourceLengthMs <= 0L) return@forEachIndexed
+            val gainSegments = TimelineRenderPlanner.audioGainSegments(clip)
+            if (gainSegments.isEmpty()) return@forEachIndexed
             val builder = EditedMediaItemSequence.Builder(setOf(C.TRACK_TYPE_AUDIO))
             if (clip.timelineStartMs > 0L) builder.addGap(clip.timelineStartMs * 1_000L)
-            builder.addItem(audioItem)
+            gainSegments.forEach { segment ->
+                val source = MediaItem.Builder().setUri(Uri.parse(clip.sourceUri))
+                    .setClippingConfiguration(MediaItem.ClippingConfiguration.Builder()
+                        .setStartPositionMs(segment.sourceInMs)
+                        .setEndPositionMs(segment.sourceOutMs)
+                        .build()).build()
+                val audioItem = EditedMediaItem.Builder(source).setRemoveVideo(true)
+                    .setEffects(androidx.media3.transformer.Effects(
+                        createAudioProcessors(segment.gain.coerceIn(0f, 1f)), emptyList()
+                    )).build()
+                builder.addItem(audioItem)
+            }
             val looping = audioTrackLooping.getOrNull(index) == true
             sequences.add(builder.build().buildUpon().setIsLooping(looping).build())
         }
