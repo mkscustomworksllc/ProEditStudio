@@ -456,7 +456,11 @@ class MainActivity : ComponentActivity() {
                 muted = model.muted,
                 volume = model.volume,
                 cropInset = old?.cropInset ?: 0f,
-                filterPreset = old?.filterPreset ?: "None"
+                filterPreset = old?.filterPreset ?: "None",
+                cropLeft = old?.cropLeft ?: 0f,
+                cropTop = old?.cropTop ?: 0f,
+                cropRight = old?.cropRight ?: 0f,
+                cropBottom = old?.cropBottom ?: 0f
             )
         }
         clipState.clear()
@@ -622,8 +626,7 @@ class MainActivity : ComponentActivity() {
 
     private fun setSelectedRotation(degrees: Float) {
         val rotation = ((degrees % 360f) + 360f) % 360f
-        val target = editorProject.videoTracks.flatten().firstOrNull { it.id == selectedLaneClipId }
-            ?: editorProject.videoTracks.firstOrNull()?.sortedBy { it.timelineStartMs }?.getOrNull(selectedClip)
+        val target = editorProject.videoTracks.firstOrNull()?.sortedBy { it.timelineStartMs }?.getOrNull(selectedClip)
             ?: return
         if (target.transform.rotationDegrees == rotation) return
         rememberUndo()
