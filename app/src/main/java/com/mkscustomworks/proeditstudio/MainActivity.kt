@@ -2189,7 +2189,7 @@ class MainActivity : ComponentActivity() {
                         onSelect = { blockIndex -> track.sortedBy { it.timelineStartMs }.getOrNull(blockIndex)?.let { clip ->
                             selectedLaneType = "Video"; selectedLaneClipId = clip.id; selectedLaneTrack = trackIndex
                             selectedPipClipId = if (trackIndex > 0) clip.id else null
-                            playhead = clip.timelineStartMs; if (trackIndex == 0) seekTimeline(clip.timelineStartMs); activeTool = "Edit"
+                            playhead = clip.timelineStartMs; seekTimeline(clip.timelineStartMs); activeTool = "Edit"
                             status = "Selected video clip on V${trackIndex + 1}"
                         } },
                         onMove = { blockIndex, delta, verticalDp -> track.sortedBy { it.timelineStartMs }.getOrNull(blockIndex)?.let { clip ->
