@@ -2016,7 +2016,11 @@ class MainActivity : ComponentActivity() {
                                 )
                             }
                             .clickable {
-                                selectedClip = index; exo.seekTo(index, 0L); exo.pause()
+                                selectedClip = index
+                                editorProject.videoTracks.firstOrNull()?.sortedBy { it.timelineStartMs }?.getOrNull(index)?.let {
+                                    selectedLaneType = "Video"; selectedLaneClipId = it.id; selectedLaneTrack = 0
+                                }
+                                exo.seekTo(index, 0L); exo.pause()
                             }) {
                             if (thumb != null) Image(thumb!!.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                             Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().background(Color(0xAA08090D)).padding(4.dp)) {
@@ -2028,31 +2032,6 @@ class MainActivity : ComponentActivity() {
                         Box(Modifier.width(66.dp).fillMaxSize().clip(RoundedCornerShape(5.dp))
                             .background(Color(0xFF252A33)).clickable { picker.launch(arrayOf("video/*")) },
                             contentAlignment = Alignment.Center) { Text("+", color = Color(0xFF21D4A2), fontSize = 26.sp) }
-                    }
-                }
-                editorProject.videoTracks.drop(1).forEachIndexed { trackOffset, track ->
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp).height(32.dp),
-                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("V${trackOffset + 2}", color = Color(0xFFB7A2EA), fontSize = 9.sp,
-                            modifier = Modifier.width(34.dp))
-                        Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            track.forEach { pipClip ->
-                                Text(
-                                    "${timeText(pipClip.timelineStartMs)} · ${pipClip.sourceUri.substringAfterLast('/').take(14)}",
-                                    color = if (selectedPipClipId == pipClip.id) Color.White else Color(0xFFD5C8F3),
-                                    fontSize = 9.sp,
-                                    modifier = Modifier.clip(RoundedCornerShape(4.dp))
-                                        .background(if (selectedPipClipId == pipClip.id) Color(0xFF5B4389) else Color(0xFF302747))
-                                        .clickable {
-                                            selectedPipClipId = pipClip.id
-                                            playhead = pipClip.timelineStartMs
-                                            status = "Selected video layer on track V${trackOffset + 2}"
-                                        }
-                                        .padding(horizontal = 7.dp, vertical = 6.dp)
-                                )
-                            }
-                        }
                     }
                 }
                 // Additional lanes use the same time scale so clips line up by timeline position.
@@ -2113,6 +2092,26 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     }
+                }
+                editorProject.videoTracks.forEachIndexed { trackIndex, track ->
+                    TimelineLane(
+                        "V${trackIndex + 1}", if (trackIndex == 0) Color(0xFF4FA8F5) else Color(0xFFB69AF0),
+                        track.sortedBy { it.timelineStartMs }.map { clip ->
+                            Triple(clip.timelineStartMs, clip.timelineLengthMs, "${clip.id}|${clip.sourceUri.substringAfterLast('/').take(12)}")
+                        },
+                        onSelect = { blockIndex -> track.sortedBy { it.timelineStartMs }.getOrNull(blockIndex)?.let { clip ->
+                            selectedLaneType = "Video"; selectedLaneClipId = clip.id; selectedLaneTrack = trackIndex
+                            selectedPipClipId = if (trackIndex > 0) clip.id else null
+                            playhead = clip.timelineStartMs; activeTool = "Edit"
+                            status = "Selected video clip on V${trackIndex + 1}"
+                        } },
+                        onMove = { blockIndex, delta -> track.sortedBy { it.timelineStartMs }.getOrNull(blockIndex)?.let { clip ->
+                            rememberUndo()
+                            editorProject = TimelineEngine.moveVideo(editorProject, clip.id, clip.timelineStartMs + delta)
+                            projectHistory.commit(editorProject); syncLegacyPrimaryClipsFromProject(clip.id); saveProject()
+                            playhead = (clip.timelineStartMs + delta).coerceAtLeast(0L)
+                        } }
+                    )
                 }
                 editorProject.audioTracks.forEachIndexed { trackIndex, track ->
                     TimelineLane(
