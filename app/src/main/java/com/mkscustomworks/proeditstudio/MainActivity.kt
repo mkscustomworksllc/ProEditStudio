@@ -2705,6 +2705,96 @@ class MainActivity : ComponentActivity() {
                         Text("Aspect ratio is applied during export with center crop. Preview canvas framing and background controls are still pending.", color = Color(0xFF8993A1), fontSize = 10.sp)
                     }
                 }
+                // Persistent editing tray: clip operations always target the selected canonical layer.
+                val selectedVideoLayer = editorProject.videoTracks.flatten().firstOrNull { it.id == selectedLaneClipId }
+                val selectedAudioLayer = editorProject.audioTracks.flatten().firstOrNull { it.id == selectedLaneClipId }
+                val selectedTextLayer = editorProject.textLayers.firstOrNull { it.id == selectedLaneClipId }
+                val selectedOverlayLayer = editorProject.overlayLayers.firstOrNull { it.id == selectedLaneClipId }
+                Column(Modifier.fillMaxWidth().background(Color(0xFF111821)).padding(vertical = 5.dp)) {
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                        ToolAction("Import", true) { picker.launch(arrayOf("video/*", "image/*")) }
+                        ToolAction("Audio", true) { audioPicker.launch(arrayOf("audio/*")) }
+                        ToolAction("Text", true) { activeTool = "Text" }
+                        ToolAction("Overlay", true) { overlayPicker.launch(arrayOf("image/*")) }
+                        ToolAction("Speed", selectedVideoLayer != null) { activeTool = "Speed" }
+                        ToolAction("Effects", selectedVideoLayer != null) { activeTool = "Effects" }
+                        ToolAction("Export", true) { activeTool = "Export" }
+                    }
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("${selectedLaneType} · ${selectedLaneClipId?.take(7) ?: "No clip selected"}",
+                            color = Color(0xFF9AA7B6), fontSize = 9.sp, modifier = Modifier.padding(end = 4.dp))
+                        ToolAction("Split", selectedLaneClipId != null) {
+                            val id = selectedLaneClipId ?: return@ToolAction
+                            rememberUndo()
+                            editorProject = when (selectedLaneType) {
+                                "Video" -> TimelineEngine.splitVideo(editorProject, id, playhead)
+                                "Audio" -> TimelineEngine.splitAudio(editorProject, id, playhead)
+                                "Text" -> TimelineEngine.splitText(editorProject, id, playhead)
+                                "Overlay" -> TimelineEngine.splitOverlay(editorProject, id, playhead)
+                                else -> editorProject
+                            }
+                            projectHistory.commit(editorProject)
+                            if (selectedLaneType == "Video") syncLegacyPrimaryClipsFromProject(id)
+                            saveProject()
+                            status = "Split $selectedLaneType at ${timeText(playhead)}"
+                        }
+                        ToolAction("Trim −0.5s", selectedVideoLayer != null || selectedAudioLayer != null ||
+                            selectedTextLayer != null || selectedOverlayLayer != null) {
+                            rememberUndo()
+                            editorProject = when {
+                                selectedVideoLayer != null -> TimelineEngine.trimVideo(editorProject, selectedVideoLayer.id,
+                                    (selectedVideoLayer.sourceInMs + 500L).coerceAtMost(selectedVideoLayer.sourceOutMs - 100L),
+                                    selectedVideoLayer.sourceOutMs)
+                                selectedAudioLayer != null -> TimelineEngine.trimAudio(editorProject, selectedAudioLayer.id,
+                                    (selectedAudioLayer.sourceInMs + 500L).coerceAtMost(selectedAudioLayer.sourceOutMs - 100L),
+                                    selectedAudioLayer.sourceOutMs)
+                                selectedTextLayer != null -> TimelineEngine.trimText(editorProject, selectedTextLayer.id,
+                                    selectedTextLayer.timelineStartMs + 500L, selectedTextLayer.durationMs - 500L)
+                                selectedOverlayLayer != null -> TimelineEngine.trimOverlay(editorProject, selectedOverlayLayer.id,
+                                    selectedOverlayLayer.timelineStartMs + 500L, selectedOverlayLayer.durationMs - 500L)
+                                else -> editorProject
+                            }
+                            projectHistory.commit(editorProject)
+                            if (selectedVideoLayer != null) syncLegacyPrimaryClipsFromProject(selectedVideoLayer.id)
+                            saveProject(); status = "Trimmed selected layer"
+                        }
+                        ToolAction("Trim +0.5s", selectedVideoLayer != null || selectedAudioLayer != null ||
+                            selectedTextLayer != null || selectedOverlayLayer != null) {
+                            rememberUndo()
+                            editorProject = when {
+                                selectedVideoLayer != null -> TimelineEngine.trimVideo(editorProject, selectedVideoLayer.id,
+                                    selectedVideoLayer.sourceInMs, (selectedVideoLayer.sourceOutMs - 500L).coerceAtLeast(selectedVideoLayer.sourceInMs + 100L))
+                                selectedAudioLayer != null -> TimelineEngine.trimAudio(editorProject, selectedAudioLayer.id,
+                                    selectedAudioLayer.sourceInMs, (selectedAudioLayer.sourceOutMs - 500L).coerceAtLeast(selectedAudioLayer.sourceInMs + 100L))
+                                selectedTextLayer != null -> TimelineEngine.trimText(editorProject, selectedTextLayer.id,
+                                    selectedTextLayer.timelineStartMs, selectedTextLayer.durationMs + 500L)
+                                selectedOverlayLayer != null -> TimelineEngine.trimOverlay(editorProject, selectedOverlayLayer.id,
+                                    selectedOverlayLayer.timelineStartMs, selectedOverlayLayer.durationMs + 500L)
+                                else -> editorProject
+                            }
+                            projectHistory.commit(editorProject)
+                            if (selectedVideoLayer != null) syncLegacyPrimaryClipsFromProject(selectedVideoLayer.id)
+                            saveProject(); status = "Adjusted selected layer duration"
+                        }
+                        ToolAction("Delete", selectedLaneClipId != null) {
+                            val id = selectedLaneClipId ?: return@ToolAction
+                            rememberUndo()
+                            editorProject = when (selectedLaneType) {
+                                "Video" -> TimelineEngine.deleteVideo(editorProject, id, ripple = false)
+                                "Audio" -> TimelineEngine.deleteAudio(editorProject, id)
+                                "Text" -> TimelineEngine.deleteText(editorProject, id)
+                                "Overlay" -> TimelineEngine.deleteOverlay(editorProject, id)
+                                else -> editorProject
+                            }
+                            projectHistory.commit(editorProject)
+                            if (selectedLaneType == "Video") syncLegacyPrimaryClipsFromProject()
+                            selectedLaneClipId = null; selectedPipClipId = null
+                            saveProject(); status = "Deleted selected layer"
+                        }
+                    }
+                }
                 if (isRecordingVoiceover) Text("● Recording voiceover · tap Stop voiceover when finished", color = Color(0xFFFF7373), fontSize = 10.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 3.dp))
                 if (exporting) {
                     androidx.compose.material3.LinearProgressIndicator(
