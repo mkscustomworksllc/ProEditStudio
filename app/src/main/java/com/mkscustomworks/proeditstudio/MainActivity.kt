@@ -2008,64 +2008,6 @@ class MainActivity : ComponentActivity() {
                 Slider(value = playhead.toFloat().coerceIn(0f, total.toFloat()),
                     onValueChange = { seekTimeline(it.toLong()) }, valueRange = 0f..total.toFloat(),
                     enabled = clipState.isNotEmpty(), modifier = Modifier.fillMaxWidth().height(26.dp).padding(horizontal = 8.dp))
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(3.dp),
-                    modifier = Modifier.fillMaxWidth().height(76.dp).padding(horizontal = 8.dp)) {
-                    itemsIndexed(clipState, key = { _, clip -> clip.id }) { index, clip ->
-                        val thumb by produceState<android.graphics.Bitmap?>(null, clip.uri, clip.inMs) {
-                            value = withContext(Dispatchers.IO) {
-                                val retriever = MediaMetadataRetriever()
-                                try {
-                                    if (clip.isImage) {
-                                        context.contentResolver.openInputStream(Uri.parse(clip.uri))?.use { android.graphics.BitmapFactory.decodeStream(it) }
-                                    } else {
-                                        retriever.setDataSource(context, Uri.parse(clip.uri))
-                                        retriever.getFrameAtTime(clip.inMs * 1000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                                    }
-                                } catch (_: Exception) { null } finally { try { retriever.release() } catch (_: Exception) { } }
-                            }
-                        }
-                        Box(Modifier.width(112.dp * timelineZoom).fillMaxSize().clip(RoundedCornerShape(5.dp))
-                            .border(if (index == selectedClip) 2.dp else 1.dp,
-                                if (index == selectedClip) Color(0xFF21D4A2) else Color(0xFF414650), RoundedCornerShape(5.dp))
-                            .background(Color(0xFF252A33))
-                            .pointerInput(index, clipState.size) {
-                                var dragDistance = 0f
-                                detectDragGesturesAfterLongPress(
-                                    onDragStart = { selectedClip = index; dragDistance = 0f },
-                                    onDragEnd = { dragDistance = 0f },
-                                    onDragCancel = { dragDistance = 0f },
-                                    onDrag = { change, dragAmount ->
-                                        change.consume()
-                                        dragDistance += dragAmount.x
-                                        if (dragDistance > 100f && index < clipState.lastIndex) {
-                                            moveClip(index, index + 1)
-                                            dragDistance = 0f
-                                        } else if (dragDistance < -100f && index > 0) {
-                                            moveClip(index, index - 1)
-                                            dragDistance = 0f
-                                        }
-                                    }
-                                )
-                            }
-                            .clickable {
-                                selectedClip = index
-                                editorProject.videoTracks.firstOrNull()?.sortedBy { it.timelineStartMs }?.getOrNull(index)?.let {
-                                    selectedLaneType = "Video"; selectedLaneClipId = it.id; selectedLaneTrack = 0
-                                }
-                                exo.seekTo(index, 0L); exo.pause()
-                            }) {
-                            if (thumb != null) Image(thumb!!.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                            Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().background(Color(0xAA08090D)).padding(4.dp)) {
-                                Text("${if (clip.isImage) "Image" else "Clip"} ${index + 1}  ·  ${timeText(clip.lengthMs)}", color = Color.White, fontSize = 9.sp)
-                            }
-                        }
-                    }
-                    item {
-                        Box(Modifier.width(66.dp).fillMaxSize().clip(RoundedCornerShape(5.dp))
-                            .background(Color(0xFF252A33)).clickable { picker.launch(arrayOf("video/*")) },
-                            contentAlignment = Alignment.Center) { Text("+", color = Color(0xFF21D4A2), fontSize = 26.sp) }
-                    }
-                }
                 // Additional lanes use the same time scale so clips line up by timeline position.
                 val lanePixelsPerSecond = 34f * timelineZoom
                 val timelineScrollState = rememberScrollState()
@@ -2124,8 +2066,49 @@ class MainActivity : ComponentActivity() {
                                         .padding(horizontal = 6.dp),
                                     contentAlignment = Alignment.CenterStart
                                 ) {
-                                    Text(block.third.substringAfter("|"), color = Color.White, fontSize = 8.sp, maxLines = 1,
-                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp))
+                                    if (label.startsWith("V")) {
+                                        val mediaUri = block.third.substringAfter("|").substringAfter("|")
+                                        val thumbnailFrames by produceState<List<android.graphics.Bitmap>>(emptyList(), mediaUri, block.first, block.second) {
+                                            value = withContext(Dispatchers.IO) {
+                                                val frames = mutableListOf<android.graphics.Bitmap>()
+                                                val retriever = MediaMetadataRetriever()
+                                                try {
+                                                    if (mediaUri.isNotBlank()) {
+                                                        val parsed = Uri.parse(mediaUri)
+                                                        if (mediaUri.startsWith("content://") || mediaUri.startsWith("file://")) {
+                                                            retriever.setDataSource(context, parsed)
+                                                            listOf(0.12f, 0.5f, 0.88f).forEach { fraction ->
+                                                                retriever.getFrameAtTime(
+                                                                    ((block.first + block.second * fraction) * 1000L),
+                                                                    MediaMetadataRetriever.OPTION_CLOSEST_SYNC
+                                                                )?.let { frames.add(it) }
+                                                            }
+                                                        }
+                                                    }
+                                                } catch (_: Exception) {
+                                                } finally {
+                                                    try { retriever.release() } catch (_: Exception) { }
+                                                }
+                                                frames
+                                            }
+                                        }
+                                        if (thumbnailFrames.isNotEmpty()) {
+                                            Row(Modifier.fillMaxSize()) {
+                                                thumbnailFrames.forEach { frame ->
+                                                    Image(frame.asImageBitmap(), null,
+                                                        Modifier.weight(1f).fillMaxHeight(),
+                                                        contentScale = ContentScale.Crop)
+                                                }
+                                            }
+                                        } else {
+                                            Text(block.third.substringAfter("|").substringBefore("|"),
+                                                color = Color.White, fontSize = 8.sp, maxLines = 1,
+                                                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp))
+                                        }
+                                    } else {
+                                        Text(block.third.substringAfter("|"), color = Color.White, fontSize = 8.sp, maxLines = 1,
+                                            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp))
+                                    }
                                     var leftHandlePx = 0f
                                     var rightHandlePx = 0f
                                     Box(Modifier.align(Alignment.CenterStart).width(8.dp).fillMaxHeight()
