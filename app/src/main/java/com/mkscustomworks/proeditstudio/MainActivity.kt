@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.safeDrawingPadding
@@ -1841,8 +1842,8 @@ class MainActivity : ComponentActivity() {
             }
 
             // Large monitor / preview
-            Box(Modifier.fillMaxWidth().weight(1f).padding(horizontal = 12.dp, vertical = 6.dp)
-                .clip(RoundedCornerShape(10.dp)).background(Color.Black), contentAlignment = Alignment.Center) {
+            Box(Modifier.fillMaxWidth().weight(0.9f).heightIn(min = 150.dp, max = 340.dp).padding(horizontal = 12.dp, vertical = 5.dp)
+                .clip(RoundedCornerShape(8.dp)).background(Color.Black), contentAlignment = Alignment.Center) {
                 if (clipState.isEmpty()) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text("＋", color = Color(0xFF21D4A2), fontSize = 42.sp)
@@ -1966,7 +1967,8 @@ class MainActivity : ComponentActivity() {
                 fontSize = 9.sp, modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 2.dp))
 
             // Timeline panel
-            Column(Modifier.fillMaxWidth().background(Color(0xFF15171D)).padding(top = 10.dp, bottom = 8.dp)) {
+            Column(Modifier.fillMaxWidth().heightIn(max = 330.dp).verticalScroll(rememberScrollState())
+                .background(Color(0xFF111318)).padding(top = 8.dp, bottom = 6.dp)) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween) {
                     Text("TIMELINE", color = Color(0xFFB8BEC8), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.3.sp)
@@ -2431,16 +2433,38 @@ class MainActivity : ComponentActivity() {
             }
 
             // Contextual edit controls
-            Column(Modifier.fillMaxWidth().background(Color(0xFF0D0F14)).padding(top = 8.dp)) {
-                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            Column(Modifier.fillMaxWidth().heightIn(max = 210.dp).verticalScroll(rememberScrollState())
+                .background(Color(0xFF0B0D11)).padding(top = 6.dp, bottom = 4.dp)) {
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 5.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly) {
                     listOf("Edit", "Audio", "Text", "Overlay", "Speed", "Adjust", "Keyframes", "Canvas", "Export").forEach { tool ->
                         val active = activeTool == tool
-                        Text(tool, color = if (active) Color(0xFF21D4A2) else Color(0xFFB5BBC5),
-                            fontSize = 12.sp, fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
-                            modifier = Modifier.clip(RoundedCornerShape(7.dp))
-                                .background(if (active) Color(0xFF1C3932) else Color(0xFF1A1D25))
-                                .clickable { activeTool = tool }.padding(horizontal = 13.dp, vertical = 9.dp))
+                        val glyph = when (tool) {
+                            "Edit" -> "✂"
+                            "Audio" -> "♫"
+                            "Text" -> "T"
+                            "Overlay" -> "▧"
+                            "Speed" -> "◷"
+                            "Adjust" -> "☼"
+                            "Keyframes" -> "◇"
+                            "Canvas" -> "▣"
+                            else -> "⇧"
+                        }
+                        Column(
+                            Modifier.width(62.dp).clip(RoundedCornerShape(8.dp))
+                                .background(if (active) Color(0xFF183B34) else Color.Transparent)
+                                .clickable { activeTool = tool }.padding(vertical = 5.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Text(glyph, color = if (active) Color(0xFF35D7AC) else Color(0xFFCFD3DA),
+                                fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                            Text(tool, color = if (active) Color(0xFF35D7AC) else Color(0xFFB5BBC5),
+                                fontSize = 9.sp, fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+                                maxLines = 1)
+                            Box(Modifier.width(22.dp).height(2.dp)
+                                .background(if (active) Color(0xFF35D7AC) else Color.Transparent))
+                        }
                     }
                 }
                 when (activeTool) {
