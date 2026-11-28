@@ -1683,6 +1683,7 @@ class MainActivity : ComponentActivity() {
         }
         LaunchedEffect(clipState.size) { if (clipState.isNotEmpty() && exo.mediaItemCount == 0) rebuildPlaylist() }
         var isPlaying by remember { mutableStateOf(false) }
+        var timelinePlaybackActive by remember { mutableStateOf(false) }
         var playhead by remember { mutableLongStateOf(0L) }
         LaunchedEffect(exporting) {
             while (exporting) {
@@ -1699,8 +1700,26 @@ class MainActivity : ComponentActivity() {
             }
         }
         LaunchedEffect(exo) {
+            var fallbackClockStartedAt = 0L
+            var fallbackClockStartPosition = 0L
             while (true) {
-                isPlaying = exo.isPlaying
+                val timelineEnd = editorProject.videoTracks.flatten().maxOfOrNull { it.timelineEndMs } ?: 0L
+                val primaryEnd = editorProject.videoTracks.firstOrNull().orEmpty()
+                    .maxOfOrNull { it.timelineEndMs } ?: 0L
+                if (!timelinePlaybackActive) {
+                    fallbackClockStartedAt = 0L
+                } else if (exo.isPlaying) {
+                    fallbackClockStartedAt = 0L
+                } else if (exo.playbackState == Player.STATE_ENDED && playhead < timelineEnd && timelineEnd > primaryEnd) {
+                    if (fallbackClockStartedAt == 0L) {
+                        fallbackClockStartedAt = android.os.SystemClock.elapsedRealtime()
+                        fallbackClockStartPosition = maxOf(playhead, primaryEnd)
+                    }
+                    val elapsed = android.os.SystemClock.elapsedRealtime() - fallbackClockStartedAt
+                    playhead = (fallbackClockStartPosition + elapsed).coerceAtMost(timelineEnd)
+                    if (playhead >= timelineEnd) timelinePlaybackActive = false
+                }
+                isPlaying = exo.isPlaying || timelinePlaybackActive
                 audioPlayers.forEach { audioPlayer ->
                     val audioIndex = audioPlayers.indexOf(audioPlayer)
                     val audioClip = editorProject.audioTracks.flatten().getOrNull(audioIndex)
@@ -1708,7 +1727,7 @@ class MainActivity : ComponentActivity() {
                     val localTimelineMs = playhead - timelineStart
                     val sourceLength = audioClip?.sourceLengthMs ?: audioPlayer.duration.takeIf { it > 0L && it != C.TIME_UNSET } ?: 0L
                     val looping = audioTrackLooping.getOrNull(audioIndex) == true
-                    if (exo.isPlaying && localTimelineMs >= 0L &&
+                    if (timelinePlaybackActive && localTimelineMs >= 0L &&
                         (sourceLength <= 0L || localTimelineMs < sourceLength || looping)) {
                         val sourceOffset = if (looping && sourceLength > 0L) localTimelineMs % sourceLength else localTimelineMs
                         val target = (audioClip?.sourceInMs ?: 0L) + sourceOffset
@@ -1736,7 +1755,7 @@ class MainActivity : ComponentActivity() {
                 val index = exo.currentMediaItemIndex
                 val primaryTrack = editorProject.videoTracks.firstOrNull().orEmpty().sortedBy { it.timelineStartMs }
                 val modelClip = primaryTrack.getOrNull(index)
-                playhead = if (index in clipState.indices && modelClip != null) {
+                if (exo.isPlaying) playhead = if (index in clipState.indices && modelClip != null) {
                     if (selectedClip != index) {
                         val desiredTimelineOffset = (playhead - modelClip.timelineStartMs)
                             .coerceIn(0L, modelClip.timelineLengthMs)
@@ -1756,10 +1775,13 @@ class MainActivity : ComponentActivity() {
                         exo.setPlaybackSpeed(liveSpeed)
                     }
                     val globalPosition = modelClip.timelineStartMs + modelClip.timelineOffsetForSourceOffset(sourceOffset)
-                    val timelineEnd = editorProject.videoTracks.flatten().maxOfOrNull { it.timelineEndMs } ?: globalPosition
-                    if (globalPosition >= timelineEnd && exo.isPlaying) exo.pause()
-                    globalPosition.coerceAtMost(timelineEnd)
-                } else 0L
+                    val projectEnd = editorProject.videoTracks.flatten().maxOfOrNull { it.timelineEndMs } ?: globalPosition
+                    if (globalPosition >= projectEnd && exo.isPlaying) {
+                        exo.pause()
+                        timelinePlaybackActive = false
+                    }
+                    globalPosition.coerceAtMost(projectEnd)
+                }
                 delay(100L)
             }
         }
@@ -1912,14 +1934,22 @@ class MainActivity : ComponentActivity() {
                     })
                     Text(if (isPlaying) "Ⅱ" else "▶", color = Color.White, fontSize = 22.sp,
                         modifier = Modifier.clickable(enabled = clipState.isNotEmpty()) {
-                            if (exo.isPlaying || exo.playWhenReady) {
+                            if (timelinePlaybackActive || exo.isPlaying || exo.playWhenReady) {
+                                timelinePlaybackActive = false
                                 exo.pause()
                             } else {
+                                timelinePlaybackActive = true
                                 if (exo.mediaItemCount == 0) rebuildPlaylist(selectedClip, 0L)
                                 if (exo.playbackState == Player.STATE_IDLE) exo.prepare()
-                                if (exo.playbackState == Player.STATE_ENDED) exo.seekTo(0L)
-                                exo.playWhenReady = true
-                                exo.play()
+                                if (exo.playbackState != Player.STATE_ENDED) {
+                                    exo.playWhenReady = true
+                                    exo.play()
+                                } else if (playhead >= total) {
+                                    playhead = 0L
+                                    exo.seekTo(0L)
+                                    exo.playWhenReady = true
+                                    exo.play()
+                                }
                             }
                         })
                     Text("⏭", color = Color.White, modifier = Modifier.clickable(enabled = clipState.isNotEmpty()) {
