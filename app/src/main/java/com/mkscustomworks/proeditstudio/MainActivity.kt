@@ -2040,6 +2040,7 @@ class MainActivity : ComponentActivity() {
                 }
                 // Additional lanes use the same time scale so clips line up by timeline position.
                 val lanePixelsPerSecond = 34f * timelineZoom
+                val timelineScrollState = rememberScrollState()
                 val laneDensity = androidx.compose.ui.platform.LocalDensity.current
                 @Composable
                 fun TimelineLane(
@@ -2058,7 +2059,7 @@ class MainActivity : ComponentActivity() {
                         Text(label, color = tint, fontSize = 9.sp, fontWeight = FontWeight.Bold,
                             modifier = Modifier.width(34.dp))
                         Row(
-                            Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                            Modifier.weight(1f).horizontalScroll(timelineScrollState),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             var previousEnd = 0L
@@ -2129,6 +2130,7 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     }
+                    Spacer(Modifier.width((5f * lanePixelsPerSecond).dp))
                 }
                 editorProject.videoTracks.forEachIndexed { trackIndex, track ->
                     TimelineLane(
@@ -2313,11 +2315,11 @@ class MainActivity : ComponentActivity() {
                         valueRange = 0.5f..2.5f, modifier = Modifier.width(150.dp).height(22.dp))
                     Text("${timelineZoom}x", color = Color(0xFF8993A1), fontSize = 9.sp)
                 }
-                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                    val tickCount = (total / 5000L).toInt().coerceIn(1, 60)
+                Row(Modifier.fillMaxWidth().horizontalScroll(timelineScrollState).padding(start = 42.dp, end = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(0.dp)) {
+                    val tickCount = (total / 5000L).toInt().coerceIn(1, 120)
                     (0..tickCount).forEach { tick ->
-                        Column(Modifier.width(112.dp * timelineZoom), horizontalAlignment = Alignment.Start) {
+                        Column(Modifier.width((5f * lanePixelsPerSecond).dp), horizontalAlignment = Alignment.Start) {
                             Box(Modifier.width(1.dp).height(7.dp).background(Color(0xFF59616D)))
                             Text(timeText((tick * 5000L).coerceAtMost(total)), color = Color(0xFF8993A1), fontSize = 8.sp)
                         }
