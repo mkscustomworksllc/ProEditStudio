@@ -408,6 +408,51 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** Rebuilds the compatibility preview list from the canonical primary video track. */
+    private fun syncLegacyPrimaryClipsFromProject(selectedModelId: String? = null) {
+        val previous = clipState.associateBy { it.id }
+        val imageFlags = clipState.associate { it.uri to it.isImage }
+        val primary = editorProject.videoTracks.firstOrNull().orEmpty().sortedBy { it.timelineStartMs }
+        val mapped = primary.map { model ->
+            val legacyId = model.id.toLongOrNull() ?: model.id.hashCode().toLong()
+            val old = previous[legacyId]
+            EditClip(
+                uri = model.sourceUri,
+                durationMs = model.sourceDurationMs,
+                inMs = model.sourceInMs,
+                outMs = model.sourceOutMs,
+                id = legacyId,
+                speed = model.speedPoints.firstOrNull()?.multiplier ?: 1f,
+                isImage = old?.isImage ?: imageFlags[model.sourceUri] ?: false,
+                rotationDegrees = model.transform.rotationDegrees,
+                brightness = model.color.brightness,
+                contrast = model.color.contrast - 1f,
+                scale = model.transform.scaleX,
+                muted = model.muted,
+                volume = model.volume,
+                cropInset = old?.cropInset ?: 0f,
+                filterPreset = old?.filterPreset ?: "None"
+            )
+        }
+        clipState.clear()
+        clipState.addAll(mapped)
+        val selectedLegacyId = selectedModelId?.let { it.toLongOrNull() ?: it.hashCode().toLong() }
+        if (selectedLegacyId != null) {
+            val index = clipState.indexOfFirst { it.id == selectedLegacyId }
+            if (index >= 0) selectedClip = index
+        }
+        selectedClip = selectedClip.coerceIn(0, (clipState.size - 1).coerceAtLeast(0))
+    }
+
+    private fun applyPrimaryTimelineEdit(updated: EditorProject, selectedModelId: String? = null, message: String) {
+        editorProject = updated
+        syncLegacyPrimaryClipsFromProject(selectedModelId)
+        projectHistory.commit(editorProject)
+        rebuildPlaylist(selectedClip, 0L)
+        saveProject()
+        status = message
+    }
+
     private fun rebuildPlaylist(index: Int = selectedClip, localPositionMs: Long = 0L, autoPlay: Boolean = false) {
         val p = player ?: run {
             status = "Preview player is not ready yet"
@@ -525,24 +570,29 @@ class MainActivity : ComponentActivity() {
 
     private fun splitAtPlayhead() {
         val p = player ?: return
+        val track = editorProject.videoTracks.firstOrNull().orEmpty().sortedBy { it.timelineStartMs }
         val index = p.currentMediaItemIndex
-        if (index !in clipState.indices) {
+        val clip = track.getOrNull(index) ?: run {
             status = "Select a clip and position the playhead inside it"
             return
         }
-        val clip = clipState[index]
-        val splitAt = (clip.inMs + p.currentPosition).coerceIn(clip.inMs, clip.outMs)
-        if (splitAt - clip.inMs < 150L || clip.outMs - splitAt < 150L) {
+        val sourceOffset = p.currentPosition.coerceIn(0L, clip.sourceLengthMs)
+        val localTimeline = clip.timelineOffsetForSourceOffset(sourceOffset)
+        val splitAt = clip.timelineStartMs + localTimeline
+        if (localTimeline < 150L || clip.timelineLengthMs - localTimeline < 150L) {
             status = "Move the playhead farther inside the clip to split"
             return
         }
         rememberUndo()
-        clipState[index] = clip.copy(outMs = splitAt)
-        clipState.add(index + 1, clip.copy(inMs = splitAt, id = System.nanoTime()))
-        selectedClip = index + 1
-        rebuildPlaylist(selectedClip, 0L)
-        saveProject()
-        status = "Clip split at ${timeText(splitAt)}"
+        val updated = TimelineEngine.splitVideo(editorProject, clip.id, splitAt)
+        if (updated === editorProject) {
+            status = "The playhead is not inside a splittable clip"
+            return
+        }
+        val newClipId = updated.videoTracks.flatten().firstOrNull {
+            it.id != clip.id && it.sourceUri == clip.sourceUri && it.timelineStartMs == splitAt
+        }?.id
+        applyPrimaryTimelineEdit(updated, newClipId, "Clip split at ${timeText(splitAt)}")
     }
 
     private fun setSelectedRotation(degrees: Float) {
@@ -681,48 +731,43 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun trimSelected(newIn: Long? = null, newOut: Long? = null) {
-        if (selectedClip !in clipState.indices) return
-        val clip = clipState[selectedClip]
-        val nextIn = (newIn ?: clip.inMs).coerceIn(0L, clip.outMs - 100L)
-        val nextOut = (newOut ?: clip.outMs).coerceIn(nextIn + 100L, clip.durationMs)
-        if (nextIn == clip.inMs && nextOut == clip.outMs) return
+        val clip = editorProject.videoTracks.firstOrNull().orEmpty().sortedBy { it.timelineStartMs }.getOrNull(selectedClip)
+            ?: return
+        val nextIn = (newIn ?: clip.sourceInMs).coerceIn(0L, clip.sourceOutMs - 100L)
+        val nextOut = (newOut ?: clip.sourceOutMs).coerceIn(nextIn + 100L, clip.sourceDurationMs)
+        if (nextIn == clip.sourceInMs && nextOut == clip.sourceOutMs) return
         rememberUndo()
-        clipState[selectedClip] = clip.copy(inMs = nextIn, outMs = nextOut)
-        rebuildPlaylist(selectedClip, 0L)
-        saveProject()
-        status = "Trim updated · ${timeText(nextOut - nextIn)}"
+        val updated = TimelineEngine.trimVideo(editorProject, clip.id, nextIn, nextOut)
+        applyPrimaryTimelineEdit(updated, clip.id, "Trim updated · ${timeText(nextOut - nextIn)}")
     }
 
     private fun deleteSelected() {
-        if (selectedClip !in clipState.indices) return
+        val track = editorProject.videoTracks.firstOrNull().orEmpty().sortedBy { it.timelineStartMs }
+        val target = track.getOrNull(selectedClip) ?: return
         rememberUndo()
-        clipState.removeAt(selectedClip)
-        selectedClip = (selectedClip - 1).coerceAtLeast(0)
-        rebuildPlaylist(selectedClip, 0L)
-        saveProject()
-        status = "Clip deleted"
+        val next = track.getOrNull((selectedClip - 1).coerceAtLeast(0))?.id
+        val updated = TimelineEngine.deleteVideo(editorProject, target.id, ripple = true)
+        applyPrimaryTimelineEdit(updated, next, "Clip deleted · ripple edits synchronized")
     }
 
     private fun duplicateSelected() {
-        if (selectedClip !in clipState.indices) return
+        val track = editorProject.videoTracks.firstOrNull().orEmpty().sortedBy { it.timelineStartMs }
+        val source = track.getOrNull(selectedClip) ?: return
         rememberUndo()
-        val copy = clipState[selectedClip].copy(id = System.nanoTime())
-        clipState.add(selectedClip + 1, copy)
-        selectedClip++
-        rebuildPlaylist(selectedClip, 0L)
-        saveProject()
-        status = "Clip duplicated"
+        val updated = TimelineEngine.duplicateVideo(editorProject, source.id, source.timelineEndMs)
+        val duplicateId = updated.videoTracks.flatten().firstOrNull {
+            it.id != source.id && it.sourceUri == source.sourceUri && it.timelineStartMs == source.timelineEndMs
+        }?.id
+        applyPrimaryTimelineEdit(updated, duplicateId, "Clip duplicated")
     }
 
     private fun moveClip(from: Int, to: Int) {
-        if (from !in clipState.indices || to !in clipState.indices || from == to) return
+        val track = editorProject.videoTracks.firstOrNull().orEmpty().sortedBy { it.timelineStartMs }
+        val item = track.getOrNull(from) ?: return
+        if (to !in track.indices || from == to) return
         rememberUndo()
-        val item = clipState.removeAt(from)
-        clipState.add(to, item)
-        selectedClip = to
-        rebuildPlaylist(selectedClip, 0L)
-        saveProject()
-        status = "Timeline order updated"
+        val updated = TimelineEngine.reorderVideo(editorProject, item.id, to)
+        applyPrimaryTimelineEdit(updated, item.id, "Timeline order updated")
     }
 
     private fun moveSelected(delta: Int) = moveClip(selectedClip, selectedClip + delta)
