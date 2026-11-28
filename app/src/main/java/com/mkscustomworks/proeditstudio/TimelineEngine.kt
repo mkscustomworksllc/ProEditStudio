@@ -435,16 +435,30 @@ object TimelineEngine {
         project.copy(playheadMs = positionMs.coerceIn(0L, max(project.durationMs, 0L)))
 
     /** Returns the closest edit boundary when it falls within the requested snap tolerance. */
-    fun snapPosition(project: EditorProject, proposedMs: Long, toleranceMs: Long = 120L): Long {
+    fun snapPosition(
+        project: EditorProject,
+        proposedMs: Long,
+        toleranceMs: Long = 120L,
+        excludeClipId: String? = null
+    ): Long {
         val candidates = buildList {
-            project.videoTracks.flatten().forEach { add(it.timelineStartMs); add(it.timelineEndMs) }
-            project.audioTracks.flatten().forEach { add(it.timelineStartMs); add(it.timelineEndMs) }
-            project.textLayers.forEach { add(it.timelineStartMs); add(it.timelineStartMs + it.durationMs) }
-            project.overlayLayers.forEach { add(it.timelineStartMs); add(it.timelineStartMs + it.durationMs) }
+            project.videoTracks.flatten().filterNot { it.id == excludeClipId }.forEach {
+                add(it.timelineStartMs); add(it.timelineEndMs)
+            }
+            project.audioTracks.flatten().filterNot { it.id == excludeClipId }.forEach {
+                add(it.timelineStartMs); add(it.timelineEndMs)
+            }
+            project.textLayers.filterNot { it.id == excludeClipId }.forEach {
+                add(it.timelineStartMs); add(it.timelineStartMs + it.durationMs)
+            }
+            project.overlayLayers.filterNot { it.id == excludeClipId }.forEach {
+                add(it.timelineStartMs); add(it.timelineStartMs + it.durationMs)
+            }
             add(0L)
             add(project.durationMs)
         }
-        val nearest = candidates.minByOrNull { kotlin.math.abs(it - proposedMs) } ?: return proposedMs.coerceAtLeast(0L)
+        val nearest = candidates.minByOrNull { kotlin.math.abs(it - proposedMs) }
+            ?: return proposedMs.coerceAtLeast(0L)
         return if (kotlin.math.abs(nearest - proposedMs) <= toleranceMs.coerceAtLeast(0L)) nearest
         else proposedMs.coerceAtLeast(0L)
     }
