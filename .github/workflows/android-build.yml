@@ -6,7 +6,7 @@ on:
     branches: [ "main", "capcut-class-rebuild" ]
 
 concurrency:
-  group: android-apk-v2-${{ github.ref }}
+  group: android-apk-v3-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
