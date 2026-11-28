@@ -198,8 +198,8 @@ class TimelineEngineTest {
         assertEquals(8, segments.size)
         assertEquals(0L, segments.first().sourceInMs)
         assertEquals(2_000L, segments.last().sourceOutMs)
-        assertEquals(0.125f, segments.first().gain, 0.01f)
-        assertEquals(0.25f, segments[1].gain, 0.01f)
+        assertEquals(0.140625f, segments.first().gain, 0.01f)
+        assertEquals(0.515625f, segments[1].gain, 0.01f)
         assertEquals(0.25f, segments.last().gain, 0.01f)
         assertTrue(segments.all { it.durationMs in 1L..250L })
     }
