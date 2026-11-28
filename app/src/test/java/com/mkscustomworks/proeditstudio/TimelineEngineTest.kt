@@ -28,6 +28,41 @@ class TimelineEngineTest {
         assertEquals(4_000L, clips[1].timelineStartMs)
     }
 
+
+    @Test fun splitLayerDispatchesByStableIdForEveryLayerKind() {
+        val video = VideoClip(sourceUri = "content://video/split", sourceDurationMs = 4_000L)
+        val audio = AudioClip(sourceUri = "content://audio/split", sourceDurationMs = 4_000L)
+        val text = TextLayer(text = "Title", timelineStartMs = 0L, durationMs = 4_000L)
+        val overlay = OverlayLayer(sourceUri = "content://image/split", timelineStartMs = 0L, durationMs = 4_000L)
+        val project = EditorProject(
+            videoTracks = listOf(listOf(video)),
+            audioTracks = listOf(listOf(audio)),
+            textLayers = listOf(text),
+            overlayLayers = listOf(overlay)
+        )
+
+        val splitVideo = TimelineEngine.splitLayer(project, TrackKind.VIDEO, video.id, 2_000L)
+        val splitAudio = TimelineEngine.splitLayer(project, TrackKind.AUDIO, audio.id, 2_000L)
+        val splitText = TimelineEngine.splitLayer(project, TrackKind.TEXT, text.id, 2_000L)
+        val splitOverlay = TimelineEngine.splitLayer(project, TrackKind.OVERLAY, overlay.id, 2_000L)
+
+        assertEquals(2, splitVideo.videoTracks.single().size)
+        assertEquals(2, splitAudio.audioTracks.single().size)
+        assertEquals(2, splitText.textLayers.size)
+        assertEquals(2, splitOverlay.overlayLayers.size)
+        assertEquals(4_000L, splitVideo.videoTracks.single().sumOf { it.sourceLengthMs })
+        assertEquals(4_000L, splitAudio.audioTracks.single().sumOf { it.sourceLengthMs })
+        assertEquals(4_000L, splitText.textLayers.sumOf { it.durationMs })
+        assertEquals(4_000L, splitOverlay.overlayLayers.sumOf { it.durationMs })
+    }
+
+    @Test fun splitLayerLeavesProjectUnchangedWhenPlayheadIsOutsideSelectedLayer() {
+        val audio = AudioClip(sourceUri = "content://audio/outside", sourceDurationMs = 4_000L)
+        val project = EditorProject(audioTracks = listOf(listOf(audio)))
+        val result = TimelineEngine.splitLayer(project, TrackKind.AUDIO, audio.id, 4_000L)
+        assertEquals(project, result)
+    }
+
     @Test fun rippleDeleteClosesGapWithoutChangingFollowingClipLength() {
         val project = projectWithTwoClips()
         val first = project.videoTracks.first().first()
