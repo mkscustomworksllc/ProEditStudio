@@ -1801,6 +1801,9 @@ class MainActivity : ComponentActivity() {
             ?: clipState.sumOf { it.lengthMs }).coerceAtLeast(1L)
         var activeTool by remember { mutableStateOf("Edit") }
         var selectedPipClipId by remember { mutableStateOf<String?>(null) }
+        var selectedLaneType by remember { mutableStateOf("Video") }
+        var selectedLaneClipId by remember { mutableStateOf<String?>(null) }
+        var selectedLaneTrack by remember { mutableIntStateOf(0) }
         var timelineZoom by remember { mutableStateOf(1f) }
         var draftIn by remember(selected?.id, selected?.inMs) { mutableLongStateOf(selected?.inMs ?: 0L) }
         var draftOut by remember(selected?.id, selected?.outMs) { mutableLongStateOf(selected?.outMs ?: 1L) }
@@ -2054,10 +2057,17 @@ class MainActivity : ComponentActivity() {
                 }
                 // Additional lanes use the same time scale so clips line up by timeline position.
                 val lanePixelsPerSecond = 34f * timelineZoom
+                val laneDensity = androidx.compose.ui.platform.LocalDensity.current
                 @Composable
-                fun TimelineLane(label: String, tint: Color, blocks: List<Triple<Long, Long, String>>, onSelect: (Int) -> Unit) {
+                fun TimelineLane(
+                    label: String,
+                    tint: Color,
+                    blocks: List<Triple<Long, Long, String>>,
+                    onSelect: (Int) -> Unit,
+                    onMove: (Int, Long) -> Unit
+                ) {
                     Row(
-                        Modifier.fillMaxWidth().height(42.dp).padding(horizontal = 8.dp, vertical = 2.dp),
+                        Modifier.fillMaxWidth().height(44.dp).padding(horizontal = 8.dp, vertical = 2.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(label, color = tint, fontSize = 9.sp, fontWeight = FontWeight.Bold,
@@ -2066,23 +2076,40 @@ class MainActivity : ComponentActivity() {
                             Modifier.weight(1f).horizontalScroll(rememberScrollState()),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            var previousEnd = 0L
                             blocks.forEachIndexed { blockIndex, block ->
-                                if (block.first > 0L) Spacer(Modifier.width(
-                                    (block.first / 1000f * lanePixelsPerSecond).coerceIn(0f, 12000f).dp
+                                val gap = (block.first - previousEnd).coerceAtLeast(0L)
+                                if (gap > 0L) Spacer(Modifier.width(
+                                    (gap / 1000f * lanePixelsPerSecond).coerceIn(0f, 12000f).dp
                                 ))
+                                var dragPx = 0f
                                 Box(
                                     Modifier.width((block.second.coerceAtLeast(800L) / 1000f * lanePixelsPerSecond)
                                         .coerceIn(38f, 520f).dp)
-                                        .height(30.dp)
+                                        .height(32.dp)
                                         .clip(RoundedCornerShape(5.dp))
-                                        .background(tint.copy(alpha = 0.22f))
-                                        .border(1.dp, tint.copy(alpha = 0.75f), RoundedCornerShape(5.dp))
+                                        .background(tint.copy(alpha = if (selectedLaneClipId == block.third) 0.42f else 0.22f))
+                                        .border(if (selectedLaneClipId == block.third) 2.dp else 1.dp,
+                                            tint.copy(alpha = 0.85f), RoundedCornerShape(5.dp))
+                                        .pointerInput(blockIndex, block.first, block.third) {
+                                            detectDragGesturesAfterLongPress(
+                                                onDragStart = { dragPx = 0f; onSelect(blockIndex) },
+                                                onDragEnd = {
+                                                    val delta = (dragPx / (lanePixelsPerSecond * laneDensity.density) * 1000f).toLong()
+                                                    if (kotlin.math.abs(delta) >= 80L) onMove(blockIndex, delta)
+                                                    dragPx = 0f
+                                                },
+                                                onDragCancel = { dragPx = 0f },
+                                                onDrag = { change, amount -> change.consume(); dragPx += amount.x }
+                                            )
+                                        }
                                         .clickable { onSelect(blockIndex) }
                                         .padding(horizontal = 6.dp),
                                     contentAlignment = Alignment.CenterStart
                                 ) {
-                                    Text(block.third, color = Color.White, fontSize = 8.sp, maxLines = 1)
+                                    Text(block.third.substringAfter("|"), color = Color.White, fontSize = 8.sp, maxLines = 1)
                                 }
+                                previousEnd = block.first + block.second
                             }
                         }
                     }
@@ -2091,41 +2118,53 @@ class MainActivity : ComponentActivity() {
                     TimelineLane(
                         "A${trackIndex + 1}", Color(0xFF55C99A),
                         track.sortedBy { it.timelineStartMs }.map { clip ->
-                            Triple(clip.timelineStartMs, clip.sourceLengthMs,
-                                "♫ ${clip.sourceUri.substringAfterLast('/').take(12)}")
+                            Triple(clip.timelineStartMs, clip.sourceLengthMs, "${clip.id}|${clip.sourceUri.substringAfterLast('/').take(12)}")
+                        },
+                        onSelect = { blockIndex ->
+                            track.sortedBy { it.timelineStartMs }.getOrNull(blockIndex)?.let { clip ->
+                                selectedLaneType = "Audio"; selectedLaneClipId = clip.id; selectedLaneTrack = trackIndex
+                                playhead = clip.timelineStartMs; activeTool = "Audio"
+                                status = "Selected audio clip · ${timeText(clip.timelineStartMs)}"
+                            }
+                        },
+                        onMove = { blockIndex, delta ->
+                            track.sortedBy { it.timelineStartMs }.getOrNull(blockIndex)?.let { clip ->
+                                rememberUndo()
+                                editorProject = TimelineEngine.moveAudio(editorProject, clip.id, clip.timelineStartMs + delta)
+                                projectHistory.commit(editorProject); saveProject(); playhead = (clip.timelineStartMs + delta).coerceAtLeast(0L)
+                            }
                         }
-                    ) { blockIndex ->
-                        val clip = track.sortedBy { it.timelineStartMs }.getOrNull(blockIndex)
-                        if (clip != null) {
-                            playhead = clip.timelineStartMs
-                            activeTool = "Audio"
-                            status = "Selected audio clip · ${timeText(clip.timelineStartMs)}"
-                        }
-                    }
+                    )
                 }
                 editorProject.textLayers.sortedBy { it.timelineStartMs }.let { layers ->
                     if (layers.isNotEmpty()) TimelineLane(
                         "TEXT", Color(0xFFE3B85C),
-                        layers.map { Triple(it.timelineStartMs, it.durationMs, "T · ${it.text.take(16)}") }
-                    ) { blockIndex ->
-                        layers.getOrNull(blockIndex)?.let {
-                            playhead = it.timelineStartMs
-                            activeTool = "Text"
-                            status = "Selected text layer"
-                        }
-                    }
+                        layers.map { Triple(it.timelineStartMs, it.durationMs, "${it.id}|T · ${it.text.take(16)}") },
+                        onSelect = { blockIndex -> layers.getOrNull(blockIndex)?.let {
+                            selectedLaneType = "Text"; selectedLaneClipId = it.id; activeTool = "Text"
+                            playhead = it.timelineStartMs; status = "Selected text layer"
+                        } },
+                        onMove = { blockIndex, delta -> layers.getOrNull(blockIndex)?.let {
+                            rememberUndo()
+                            editorProject = TimelineEngine.moveText(editorProject, it.id, it.timelineStartMs + delta)
+                            projectHistory.commit(editorProject); saveProject(); playhead = (it.timelineStartMs + delta).coerceAtLeast(0L)
+                        } }
+                    )
                 }
                 editorProject.overlayLayers.sortedBy { it.timelineStartMs }.let { layers ->
                     if (layers.isNotEmpty()) TimelineLane(
                         "OVER", Color(0xFFB69AF0),
-                        layers.map { Triple(it.timelineStartMs, it.durationMs, "▧ Overlay") }
-                    ) { blockIndex ->
-                        layers.getOrNull(blockIndex)?.let {
-                            playhead = it.timelineStartMs
-                            activeTool = "Overlay"
-                            status = "Selected image overlay layer"
-                        }
-                    }
+                        layers.map { Triple(it.timelineStartMs, it.durationMs, "${it.id}|▧ Overlay") },
+                        onSelect = { blockIndex -> layers.getOrNull(blockIndex)?.let {
+                            selectedLaneType = "Overlay"; selectedLaneClipId = it.id; activeTool = "Overlay"
+                            playhead = it.timelineStartMs; status = "Selected image overlay layer"
+                        } },
+                        onMove = { blockIndex, delta -> layers.getOrNull(blockIndex)?.let {
+                            rememberUndo()
+                            editorProject = TimelineEngine.moveOverlay(editorProject, it.id, it.timelineStartMs + delta)
+                            projectHistory.commit(editorProject); saveProject(); playhead = (it.timelineStartMs + delta).coerceAtLeast(0L)
+                        } }
+                    )
                 }
                 val selectedPip = editorProject.videoTracks.drop(1).flatten().firstOrNull { it.id == selectedPipClipId }
                 if (selectedPip != null) {
