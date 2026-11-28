@@ -1865,9 +1865,11 @@ class MainActivity : ComponentActivity() {
                                     rotationDegrees = target.transform.rotationDegrees + rotationChange
                                 )
                                 editorProject = TimelineEngine.setVideoTransform(editorProject, target.id, next)
-                                projectHistory.commit(editorProject)
-                                saveProject()
                             }
+                        }
+                        if (changedByGesture) {
+                            projectHistory.commit(editorProject)
+                            saveProject()
                         }
                     }
                 }, contentAlignment = Alignment.Center) {
