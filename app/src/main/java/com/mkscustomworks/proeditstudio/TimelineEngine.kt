@@ -236,13 +236,15 @@ object TimelineEngine {
     fun reorderVideo(project: EditorProject, clipId: String, targetIndex: Int): EditorProject {
         val trackIndex = project.videoTracks.indexOfFirst { track -> track.any { it.id == clipId } }
         if (trackIndex < 0) return project
+        val originalTrackStart = project.videoTracks[trackIndex].minOfOrNull { it.timelineStartMs }?.coerceAtLeast(0L) ?: 0L
         val ordered = project.videoTracks[trackIndex].sortedBy { it.timelineStartMs }.toMutableList()
         val fromIndex = ordered.indexOfFirst { it.id == clipId }
         if (fromIndex < 0) return project
         val moving = ordered.removeAt(fromIndex)
         ordered.add(targetIndex.coerceIn(0, ordered.size), moving)
         if (ordered.size <= 1) return project
-        var nextStart = ordered.first().timelineStartMs.coerceAtLeast(0L)
+        // Reordering must retain the track's original origin, not the moved clip's old offset.
+        var nextStart = originalTrackStart
         val positioned = ordered.map { clip ->
             val placed = clip.copy(timelineStartMs = nextStart)
             val overlap = if (placed.transitionOut == TransitionKind.NONE) 0L
