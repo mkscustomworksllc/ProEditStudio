@@ -2701,13 +2701,16 @@ class MainActivity : ComponentActivity() {
                             rememberUndo()
                             val beforeSplit = editorProject
                             val splitPosition = playhead
-                            editorProject = when (selectedLaneType) {
-                                "Video" -> TimelineEngine.splitVideo(beforeSplit, id, splitPosition)
-                                "Audio" -> TimelineEngine.splitAudio(beforeSplit, id, splitPosition)
-                                "Text" -> TimelineEngine.splitText(beforeSplit, id, splitPosition)
-                                "Overlay" -> TimelineEngine.splitOverlay(beforeSplit, id, splitPosition)
-                                else -> beforeSplit
+                            val selectedKind = when (selectedLaneType) {
+                                "Video" -> TrackKind.VIDEO
+                                "Audio" -> TrackKind.AUDIO
+                                "Text" -> TrackKind.TEXT
+                                "Overlay" -> TrackKind.OVERLAY
+                                else -> null
                             }
+                            editorProject = selectedKind?.let {
+                                TimelineEngine.splitLayer(beforeSplit, it, id, splitPosition)
+                            } ?: beforeSplit
                             if (editorProject === beforeSplit || editorProject == beforeSplit) {
                                 status = "Place the playhead inside the selected clip to split it"
                             } else {
