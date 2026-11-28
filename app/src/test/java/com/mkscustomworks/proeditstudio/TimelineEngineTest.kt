@@ -407,4 +407,20 @@ class TimelineEngineTest {
         val restored = TimelineEngine.setTransition(transitioned, first.id, TransitionKind.NONE, 0L)
         assertEquals(5_000L, restored.videoTracks.single().first { it.id == second.id }.timelineStartMs)
     }
+
+    @Test fun textAndOverlayLanesMoveAndTrimThroughCanonicalEngine() {
+        val text = TextLayer(text = "Title", timelineStartMs = 1_000L, durationMs = 2_000L)
+        val overlay = OverlayLayer(sourceUri = "content://image/layer", timelineStartMs = 2_000L, durationMs = 3_000L)
+        val base = EditorProject(textLayers = listOf(text), overlayLayers = listOf(overlay))
+        val moved = TimelineEngine.moveText(base, text.id, 4_000L)
+        val trimmedText = TimelineEngine.trimText(moved, text.id, 4_500L, 1_200L)
+        assertEquals(4_500L, trimmedText.textLayers.single().timelineStartMs)
+        assertEquals(1_200L, trimmedText.textLayers.single().durationMs)
+        val movedOverlay = TimelineEngine.moveOverlay(trimmedText, overlay.id, 5_000L)
+        val trimmedOverlay = TimelineEngine.trimOverlay(movedOverlay, overlay.id, 5_500L, 900L)
+        assertEquals(5_500L, trimmedOverlay.overlayLayers.single().timelineStartMs)
+        assertEquals(900L, trimmedOverlay.overlayLayers.single().durationMs)
+        assertEquals(1, base.textLayers.size)
+        assertEquals(1, base.overlayLayers.size)
+    }
 }
