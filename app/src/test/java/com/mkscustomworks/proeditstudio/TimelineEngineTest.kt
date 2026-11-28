@@ -185,6 +185,15 @@ class TimelineEngineTest {
     }
 
 
+
+    @Test fun constantAudioGainUsesSingleExportSegment() {
+        val audio = AudioClip(sourceUri = "content://audio/constant", sourceDurationMs = 120_000L, volume = 0.75f)
+        val segments = TimelineRenderPlanner.audioGainSegments(audio)
+        assertEquals(1, segments.size)
+        assertEquals(0.75f, segments.single().gain, 0.001f)
+        assertEquals(120_000L, segments.single().durationMs)
+    }
+
     @Test fun audioGainSegmentsExportKeyframesAndFadesAsBoundedSlices() {
         val audio = AudioClip(
             sourceUri = "content://audio/envelope",
