@@ -60,6 +60,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -73,6 +74,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -2047,27 +2049,43 @@ class MainActivity : ComponentActivity() {
                                 if (gap > 0L) Spacer(Modifier.width(
                                     (gap / 1000f * lanePixelsPerSecond).coerceIn(0f, 12000f).dp
                                 ))
-                                var dragPx = 0f
-                                var dragVerticalPx = 0f
+                                var dragPx by remember(block.third) { mutableFloatStateOf(0f) }
+                                var dragVerticalPx by remember(block.third) { mutableFloatStateOf(0f) }
+                                var dragVisualPx by remember(block.third) { mutableFloatStateOf(0f) }
                                 Box(
                                     Modifier.width((block.second.coerceAtLeast(800L) / 1000f * lanePixelsPerSecond)
                                         .coerceIn(38f, 12000f).dp)
                                         .height(32.dp)
+                                        .graphicsLayer {
+                                            translationX = dragVisualPx
+                                            val lifted = if (dragVisualPx != 0f || dragVerticalPx != 0f) 1.045f else 1f
+                                            scaleX = lifted
+                                            scaleY = lifted
+                                        }
+                                        .zIndex(if (dragVisualPx != 0f || dragVerticalPx != 0f) 3f else 0f)
                                         .clip(RoundedCornerShape(5.dp))
                                         .background(tint.copy(alpha = if (selectedLaneClipId == block.third.substringBefore("|")) 0.42f else 0.22f))
                                         .border(if (selectedLaneClipId == block.third.substringBefore("|")) 2.dp else 1.dp,
                                             tint.copy(alpha = 0.85f), RoundedCornerShape(5.dp))
-                                        .pointerInput(blockIndex, block.first, block.third) {
+                                        .pointerInput(blockIndex, block.first, block.third, lanePixelsPerSecond) {
                                             detectDragGesturesAfterLongPress(
-                                                onDragStart = { dragPx = 0f; dragVerticalPx = 0f; onSelect(blockIndex) },
+                                                onDragStart = { dragPx = 0f; dragVerticalPx = 0f; dragVisualPx = 0f; onSelect(blockIndex) },
                                                 onDragEnd = {
                                                     val delta = (dragPx / (lanePixelsPerSecond * laneDensity.density) * 1000f).toLong()
-                                                    if (kotlin.math.abs(delta) >= 80L || kotlin.math.abs(dragVerticalPx) >= 25f)
-                                                        onMove(blockIndex, delta, dragVerticalPx / laneDensity.density)
-                                                    dragPx = 0f; dragVerticalPx = 0f
+                                                    val vertical = dragVerticalPx / laneDensity.density
+                                                    dragVisualPx = 0f
+                                                    dragVerticalPx = 0f
+                                                    if (kotlin.math.abs(delta) >= 80L || kotlin.math.abs(vertical) >= 25f)
+                                                        onMove(blockIndex, delta, vertical)
+                                                    dragPx = 0f
                                                 },
-                                                onDragCancel = { dragPx = 0f; dragVerticalPx = 0f },
-                                                onDrag = { change, amount -> change.consume(); dragPx += amount.x; dragVerticalPx += amount.y }
+                                                onDragCancel = { dragPx = 0f; dragVerticalPx = 0f; dragVisualPx = 0f },
+                                                onDrag = { change, amount ->
+                                                    change.consume()
+                                                    dragPx += amount.x
+                                                    dragVerticalPx += amount.y
+                                                    dragVisualPx = dragPx
+                                                }
                                             )
                                         }
                                         .clickable { onSelect(blockIndex) }
@@ -2166,21 +2184,26 @@ class MainActivity : ComponentActivity() {
                     TimelineLane(
                         "V${trackIndex + 1}", if (trackIndex == 0) Color(0xFF4FA8F5) else Color(0xFFB69AF0),
                         track.sortedBy { it.timelineStartMs }.map { clip ->
-                            Triple(clip.timelineStartMs, clip.timelineLengthMs, "${clip.id}|${clip.sourceUri.substringAfterLast('/').take(12)}")
+                            Triple(clip.timelineStartMs, clip.timelineLengthMs, "${clip.id}|${clip.sourceUri.substringAfterLast('/').take(12)}|${clip.sourceUri}|${clip.sourceInMs}|${clip.sourceOutMs}")
                         },
                         onSelect = { blockIndex -> track.sortedBy { it.timelineStartMs }.getOrNull(blockIndex)?.let { clip ->
                             selectedLaneType = "Video"; selectedLaneClipId = clip.id; selectedLaneTrack = trackIndex
                             selectedPipClipId = if (trackIndex > 0) clip.id else null
-                            playhead = clip.timelineStartMs; activeTool = "Edit"
+                            playhead = clip.timelineStartMs; if (trackIndex == 0) seekTimeline(clip.timelineStartMs); activeTool = "Edit"
                             status = "Selected video clip on V${trackIndex + 1}"
                         } },
                         onMove = { blockIndex, delta, verticalDp -> track.sortedBy { it.timelineStartMs }.getOrNull(blockIndex)?.let { clip ->
                             rememberUndo()
                             val targetTrack = (trackIndex + (verticalDp / 44f).toInt()).coerceIn(0, 7)
                             val snappedStart = TimelineEngine.snapPosition(editorProject, clip.timelineStartMs + delta, 120L, clip.id)
-                            editorProject = if (targetTrack != trackIndex)
-                                TimelineEngine.moveVideoToTrack(editorProject, clip.id, targetTrack, snappedStart)
-                            else TimelineEngine.moveVideo(editorProject, clip.id, snappedStart, ripple = rippleEditMode)
+                            editorProject = when {
+                                targetTrack != trackIndex ->
+                                    TimelineEngine.moveVideoToTrack(editorProject, clip.id, targetTrack, snappedStart)
+                                trackIndex == 0 ->
+                                    TimelineEngine.reorderVideo(editorProject, clip.id, snappedStart)
+                                else ->
+                                    TimelineEngine.moveVideo(editorProject, clip.id, snappedStart, ripple = rippleEditMode)
+                            }
                             selectedLaneTrack = targetTrack
                             projectHistory.commit(editorProject); syncLegacyPrimaryClipsFromProject(clip.id); saveProject()
                             playhead = snappedStart
@@ -2204,7 +2227,7 @@ class MainActivity : ComponentActivity() {
                         onSelect = { blockIndex ->
                             track.sortedBy { it.timelineStartMs }.getOrNull(blockIndex)?.let { clip ->
                                 selectedLaneType = "Audio"; selectedLaneClipId = clip.id; selectedLaneTrack = trackIndex
-                                playhead = clip.timelineStartMs; activeTool = "Audio"
+                                playhead = clip.timelineStartMs; seekTimeline(clip.timelineStartMs); activeTool = "Audio"
                                 status = "Selected audio clip · ${timeText(clip.timelineStartMs)}"
                             }
                         },
@@ -2231,7 +2254,7 @@ class MainActivity : ComponentActivity() {
                         layers.map { Triple(it.timelineStartMs, it.durationMs, "${it.id}|T · ${it.text.take(16)}") },
                         onSelect = { blockIndex -> layers.getOrNull(blockIndex)?.let {
                             selectedLaneType = "Text"; selectedLaneClipId = it.id; activeTool = "Text"
-                            playhead = it.timelineStartMs; status = "Selected text layer"
+                            playhead = it.timelineStartMs; seekTimeline(it.timelineStartMs); status = "Selected text layer"
                         } },
                         onMove = { blockIndex, delta, _ -> layers.getOrNull(blockIndex)?.let {
                             rememberUndo()
@@ -2254,7 +2277,7 @@ class MainActivity : ComponentActivity() {
                         layers.map { Triple(it.timelineStartMs, it.durationMs, "${it.id}|▧ Overlay") },
                         onSelect = { blockIndex -> layers.getOrNull(blockIndex)?.let {
                             selectedLaneType = "Overlay"; selectedLaneClipId = it.id; activeTool = "Overlay"
-                            playhead = it.timelineStartMs; status = "Selected image overlay layer"
+                            playhead = it.timelineStartMs; seekTimeline(it.timelineStartMs); status = "Selected image overlay layer"
                         } },
                         onMove = { blockIndex, delta, _ -> layers.getOrNull(blockIndex)?.let {
                             rememberUndo()
@@ -2859,20 +2882,37 @@ class MainActivity : ComponentActivity() {
                         horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text("${selectedLaneType} · ${selectedLaneClipId?.take(7) ?: "No clip selected"}",
                             color = Color(0xFF9AA7B6), fontSize = 9.sp, modifier = Modifier.padding(end = 4.dp))
-                        ToolAction("Split", selectedLaneClipId != null) {
+                        ToolAction("Split", selectedLaneClipId != null && when (selectedLaneType) {\n                            "Video" -> selectedVideoLayer?.let { playhead > it.timelineStartMs && playhead < it.timelineEndMs } == true\n                            "Audio" -> selectedAudioLayer?.let { playhead > it.timelineStartMs && playhead < it.timelineEndMs } == true\n                            "Text" -> selectedTextLayer?.let { playhead > it.timelineStartMs && playhead < it.timelineStartMs + it.durationMs } == true\n                            "Overlay" -> selectedOverlayLayer?.let { playhead > it.timelineStartMs && playhead < it.timelineStartMs + it.durationMs } == true\n                            else -> false\n                        }) {
                             val id = selectedLaneClipId ?: return@ToolAction
                             rememberUndo()
+                            val beforeSplit = editorProject
+                            val splitPosition = playhead
                             editorProject = when (selectedLaneType) {
-                                "Video" -> TimelineEngine.splitVideo(editorProject, id, playhead)
-                                "Audio" -> TimelineEngine.splitAudio(editorProject, id, playhead)
-                                "Text" -> TimelineEngine.splitText(editorProject, id, playhead)
-                                "Overlay" -> TimelineEngine.splitOverlay(editorProject, id, playhead)
-                                else -> editorProject
+                                "Video" -> TimelineEngine.splitVideo(beforeSplit, id, splitPosition)
+                                "Audio" -> TimelineEngine.splitAudio(beforeSplit, id, splitPosition)
+                                "Text" -> TimelineEngine.splitText(beforeSplit, id, splitPosition)
+                                "Overlay" -> TimelineEngine.splitOverlay(beforeSplit, id, splitPosition)
+                                else -> beforeSplit
                             }
-                            projectHistory.commit(editorProject)
-                            if (selectedLaneType == "Video") syncLegacyPrimaryClipsFromProject(id)
-                            saveProject()
-                            status = "Split $selectedLaneType at ${timeText(playhead)}"
+                            if (editorProject === beforeSplit || editorProject == beforeSplit) {
+                                status = "Place the playhead inside the selected clip to split it"
+                            } else {
+                                projectHistory.commit(editorProject)
+                                if (selectedLaneType == "Video") {
+                                    val sourceUri = beforeSplit.videoTracks.flatten().firstOrNull { it.id == id }?.sourceUri
+                                    val rightPart = editorProject.videoTracks.flatten().firstOrNull {
+                                        it.id != id && it.sourceUri == sourceUri && it.timelineStartMs == splitPosition
+                                    }
+                                    if (rightPart != null) selectedLaneClipId = rightPart.id
+                                    syncLegacyPrimaryClipsFromProject(selectedLaneClipId)
+                                } else if (selectedLaneType == "Audio") {
+                                    selectedLaneClipId = editorProject.audioTracks.flatten().firstOrNull {
+                                        it.id != id && it.timelineStartMs == splitPosition
+                                    }?.id ?: id
+                                }
+                                saveProject()
+                                status = "Split $selectedLaneType at ${timeText(splitPosition)}"
+                            }
                         }
                         ToolAction("Trim −0.5s", selectedVideoLayer != null || selectedAudioLayer != null ||
                             selectedTextLayer != null || selectedOverlayLayer != null) {
