@@ -157,6 +157,93 @@ object TimelineEngine {
         return project.changed(audioTracks = tracks)
     }
 
+    /** Trims the leading edge while keeping the clip's original trailing edge fixed. */
+    fun trimVideoStartEdge(project: EditorProject, clipId: String, deltaTimelineMs: Long): EditorProject {
+        var found = false
+        val tracks = project.videoTracks.map { track -> track.map { clip ->
+            if (clip.id != clipId) clip else {
+                found = true
+                val desiredStart = (clip.timelineStartMs + deltaTimelineMs).coerceAtLeast(0L)
+                val actualDelta = desiredStart - clip.timelineStartMs
+                val nextSourceIn = if (actualDelta >= 0L) {
+                    (clip.sourceInMs + clip.sourceOffsetForTimelineOffset(actualDelta)).coerceAtMost(clip.sourceOutMs - 100L)
+                } else {
+                    val speed = clip.speedAtSourceOffset(0L).coerceIn(0.1f, 8f)
+                    (clip.sourceInMs - (-actualDelta * speed).toLong()).coerceAtLeast(0L)
+                }
+                val adjustedStart = if (nextSourceIn >= clip.sourceInMs) {
+                    clip.timelineStartMs + clip.timelineOffsetForSourceOffset(nextSourceIn - clip.sourceInMs)
+                } else {
+                    val addedSource = clip.sourceInMs - nextSourceIn
+                    clip.timelineStartMs - (addedSource / clip.speedAtSourceOffset(0L).coerceIn(0.1f, 8f)).toLong()
+                }.coerceAtLeast(0L)
+                clip.copy(sourceInMs = nextSourceIn, timelineStartMs = adjustedStart)
+            }
+        } }
+        return if (found) project.changed(videoTracks = tracks) else project
+    }
+
+    /** Trims the trailing edge using the clip's active speed curve. */
+    fun trimVideoEndEdge(project: EditorProject, clipId: String, deltaTimelineMs: Long): EditorProject {
+        var found = false
+        val tracks = project.videoTracks.map { track -> track.map { clip ->
+            if (clip.id != clipId) clip else {
+                found = true
+                val desiredTimelineLength = (clip.timelineLengthMs + deltaTimelineMs).coerceAtLeast(100L)
+                val sourceLength = clip.sourceOffsetForTimelineOffset(desiredTimelineLength)
+                clip.copy(sourceOutMs = (clip.sourceInMs + sourceLength).coerceIn(clip.sourceInMs + 100L, clip.sourceDurationMs))
+            }
+        } }
+        return if (found) project.changed(videoTracks = tracks) else project
+    }
+
+    fun trimAudioStartEdge(project: EditorProject, clipId: String, deltaMs: Long): EditorProject {
+        var found = false
+        val tracks = project.audioTracks.map { track -> track.map { clip ->
+            if (clip.id != clipId) clip else {
+                found = true
+                val nextIn = (clip.sourceInMs + deltaMs).coerceIn(0L, clip.sourceOutMs - 100L)
+                clip.copy(sourceInMs = nextIn, timelineStartMs = (clip.timelineStartMs + nextIn - clip.sourceInMs).coerceAtLeast(0L))
+            }
+        } }
+        return if (found) project.changed(audioTracks = tracks) else project
+    }
+
+    fun trimAudioEndEdge(project: EditorProject, clipId: String, deltaMs: Long): EditorProject {
+        var found = false
+        val tracks = project.audioTracks.map { track -> track.map { clip ->
+            if (clip.id != clipId) clip else {
+                found = true
+                clip.copy(sourceOutMs = (clip.sourceOutMs + deltaMs).coerceIn(clip.sourceInMs + 100L, clip.sourceDurationMs))
+            }
+        } }
+        return if (found) project.changed(audioTracks = tracks) else project
+    }
+
+    fun trimTextStartEdge(project: EditorProject, layerId: String, deltaMs: Long): EditorProject {
+        val layer = project.textLayers.firstOrNull { it.id == layerId } ?: return project
+        val end = layer.timelineStartMs + layer.durationMs
+        val start = (layer.timelineStartMs + deltaMs).coerceIn(0L, end - 100L)
+        return trimText(project, layerId, start, end - start)
+    }
+
+    fun trimTextEndEdge(project: EditorProject, layerId: String, deltaMs: Long): EditorProject {
+        val layer = project.textLayers.firstOrNull { it.id == layerId } ?: return project
+        return trimText(project, layerId, layer.timelineStartMs, (layer.durationMs + deltaMs).coerceAtLeast(100L))
+    }
+
+    fun trimOverlayStartEdge(project: EditorProject, layerId: String, deltaMs: Long): EditorProject {
+        val layer = project.overlayLayers.firstOrNull { it.id == layerId } ?: return project
+        val end = layer.timelineStartMs + layer.durationMs
+        val start = (layer.timelineStartMs + deltaMs).coerceIn(0L, end - 100L)
+        return trimOverlay(project, layerId, start, end - start)
+    }
+
+    fun trimOverlayEndEdge(project: EditorProject, layerId: String, deltaMs: Long): EditorProject {
+        val layer = project.overlayLayers.firstOrNull { it.id == layerId } ?: return project
+        return trimOverlay(project, layerId, layer.timelineStartMs, (layer.durationMs + deltaMs).coerceAtLeast(100L))
+    }
+
     fun moveAudio(project: EditorProject, clipId: String, startMs: Long): EditorProject {
         var found = false
         val tracks = project.audioTracks.map { track -> track.map { clip ->
