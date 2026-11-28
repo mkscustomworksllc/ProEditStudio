@@ -688,7 +688,7 @@ class MainActivity : ComponentActivity() {
 
     private fun setSelectedScale(scale: Float) {
         if (selectedClip !in clipState.indices) return
-        val nextScale = scale.coerceIn(0.5f, 2.5f)
+        val nextScale = scale.coerceIn(0.1f, 5f)
         val current = clipState[selectedClip]
         if (current.scale == nextScale) return
         rememberUndo()
@@ -1461,7 +1461,10 @@ class MainActivity : ComponentActivity() {
                     "4:3" -> 4f / 3f
                     else -> source.width.toFloat() / source.height.coerceAtLeast(1)
                 }
-                return androidx.media3.common.util.Size((exportHeight * ratio).toInt().coerceAtLeast(1), exportHeight)
+                val evenHeight = exportHeight.coerceAtLeast(2).let { if (it % 2 == 0) it else it - 1 }
+                val rawWidth = (evenHeight * ratio).toInt().coerceAtLeast(2)
+                val evenWidth = if (rawWidth % 2 == 0) rawWidth else rawWidth + 1
+                return androidx.media3.common.util.Size(evenWidth, evenHeight)
             }
 
             override fun getOverlaySettings(inputId: Int, presentationTimeUs: Long): androidx.media3.common.OverlaySettings {
@@ -1521,7 +1524,7 @@ class MainActivity : ComponentActivity() {
         val composition = try {
             buildProjectComposition()
         } catch (error: Exception) {
-            status = "Could not prepare multi-track composition: ${error.message ?: error.javaClass.simpleName}"
+            status = "Export setup failed: ${error.javaClass.simpleName}: ${error.message ?: "No detail supplied"}"
             return
         }
         exporting = true
@@ -1584,7 +1587,8 @@ class MainActivity : ComponentActivity() {
                     exporting = false
                     activeTransformer = null
                     activeExportFile = null
-                    status = "Export failed: ${exportException.errorCodeName} · ${exportException.message ?: "unknown error"}"
+                    status = "Export failed: ${exportException.errorCodeName} · ${exportException.message ?: "unknown error"}" +
+                        (exportException.cause?.let { " · ${it.javaClass.simpleName}: ${it.message}" } ?: "")
                     output.delete()
                 }
             }
@@ -2417,7 +2421,8 @@ class MainActivity : ComponentActivity() {
                         OutlinedTextField(value = overlayText, onValueChange = { if (it != overlayText) rememberUndo(); overlayText = it; saveProject() },
                             modifier = Modifier.fillMaxWidth(), label = { Text("Text overlay") },
                             singleLine = true, shape = RoundedCornerShape(9.dp))
-                        val activeTextLayer = editorProject.textLayers.firstOrNull { it.text == overlayText }
+                        val activeTextLayer = editorProject.textLayers.firstOrNull { it.id == selectedLaneClipId }
+                            ?: editorProject.textLayers.firstOrNull { it.text == overlayText }
                         var draftTextStart by remember(activeTextLayer?.id, activeTextLayer?.timelineStartMs) {
                             mutableStateOf((activeTextLayer?.timelineStartMs ?: 0L).toFloat())
                         }
@@ -2512,12 +2517,21 @@ class MainActivity : ComponentActivity() {
                                 "Red" to android.graphics.Color.RED, "Cyan" to android.graphics.Color.CYAN).forEach { (name, color) ->
                                 ToolAction(name, true) { rememberUndo(); overlayTextColor = color; saveProject() }
                             }
+                            ToolAction("Delete text", activeTextLayer != null) {
+                                val layer = activeTextLayer ?: return@ToolAction
+                                rememberUndo()
+                                editorProject = TimelineEngine.deleteText(editorProject, layer.id)
+                                if (overlayText == layer.text) overlayText = ""
+                                if (selectedLaneClipId == layer.id) selectedLaneClipId = null
+                                projectHistory.commit(editorProject); saveProject()
+                                status = "Text layer deleted"
+                            }
                         }
                     }
                     "Overlay" -> Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
                         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                             ToolAction("＋ Add image", true) { overlayPicker.launch(arrayOf("image/*")) }
-                            ToolAction("Remove image", selectedLaneType == "Overlay" && selectedLaneClipId != null || overlayImageUri != null) {
+                            ToolAction("Remove image", (selectedLaneType == "Overlay" && selectedLaneClipId != null) || overlayImageUri != null) {
                                 val id = selectedLaneClipId ?: editorProject.overlayLayers.firstOrNull { it.sourceUri == overlayImageUri }?.id
                                 rememberUndo()
                                 if (id != null) editorProject = TimelineEngine.deleteOverlay(editorProject, id)
