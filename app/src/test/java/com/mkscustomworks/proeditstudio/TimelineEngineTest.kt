@@ -184,6 +184,33 @@ class TimelineEngineTest {
         assertEquals(1_500L, result.markers.single().positionMs)
     }
 
+
+    @Test fun audioGainSegmentsExportKeyframesAndFadesAsBoundedSlices() {
+        val audio = AudioClip(
+            sourceUri = "content://audio/envelope",
+            sourceDurationMs = 2_000L,
+            volume = 1f,
+            fadeInMs = 500L,
+            fadeOutMs = 500L,
+            volumeKeyframes = listOf(Keyframe(0L, 0.5f), Keyframe(1_000L, 1f))
+        )
+        val segments = TimelineRenderPlanner.audioGainSegments(audio, maxSliceMs = 250L)
+        assertEquals(8, segments.size)
+        assertEquals(0L, segments.first().sourceInMs)
+        assertEquals(2_000L, segments.last().sourceOutMs)
+        assertEquals(0.125f, segments.first().gain, 0.01f)
+        assertEquals(0.25f, segments[1].gain, 0.01f)
+        assertEquals(0.25f, segments.last().gain, 0.01f)
+        assertTrue(segments.all { it.durationMs in 1L..250L })
+    }
+
+    @Test fun audioGainSegmentsRespectMaximumSegmentCountForLongTracks() {
+        val audio = AudioClip(sourceUri = "content://audio/long", sourceDurationMs = 600_000L)
+        val segments = TimelineRenderPlanner.audioGainSegments(audio, maxSliceMs = 100L, maxSegments = 1_000)
+        assertTrue(segments.size <= 1_000)
+        assertEquals(600_000L, segments.sumOf { it.durationMs })
+    }
+
     @Test fun audioVolumeKeyframesAreInterpolatedInTimelinePlanner() {
         val audio = AudioClip(
             sourceUri = "content://audio/automation",
