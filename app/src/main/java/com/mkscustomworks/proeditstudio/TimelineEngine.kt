@@ -385,6 +385,15 @@ object TimelineEngine {
             layer.copy(durationMs = left) + second)
     }
 
+    /** Split the explicitly selected layer at the shared timeline playhead. */
+    fun splitLayer(project: EditorProject, kind: TrackKind, layerId: String, timelinePositionMs: Long): EditorProject =
+        when (kind) {
+            TrackKind.VIDEO -> splitVideo(project, layerId, timelinePositionMs)
+            TrackKind.AUDIO -> splitAudio(project, layerId, timelinePositionMs)
+            TrackKind.TEXT -> splitText(project, layerId, timelinePositionMs)
+            TrackKind.OVERLAY -> splitOverlay(project, layerId, timelinePositionMs)
+        }
+
     /**
      * Reorders clips on their existing video track and recalculates contiguous timeline positions.
      * Existing outgoing transition overlaps are preserved; all clip source trims and effects remain
