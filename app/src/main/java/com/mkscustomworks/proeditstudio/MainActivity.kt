@@ -2011,6 +2011,7 @@ class MainActivity : ComponentActivity() {
                 // Additional lanes use the same time scale so clips line up by timeline position.
                 val lanePixelsPerSecond = 34f * timelineZoom
                 val timelineScrollState = rememberScrollState()
+                val laneDensity = androidx.compose.ui.platform.LocalDensity.current
                 LaunchedEffect(playhead, timelineZoom, total) {
                     val contentWidthPx = (total / 1000f * lanePixelsPerSecond + 100f) * laneDensity.density
                     val viewportWidthPx = (contentWidthPx - timelineScrollState.maxValue).coerceAtLeast(1f)
@@ -2018,7 +2019,6 @@ class MainActivity : ComponentActivity() {
                         .toInt().coerceIn(0, timelineScrollState.maxValue)
                     timelineScrollState.animateScrollTo(desired)
                 }
-                val laneDensity = androidx.compose.ui.platform.LocalDensity.current
                 @Composable
                 fun TimelineLane(
                     label: String,
