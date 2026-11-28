@@ -1874,22 +1874,29 @@ class MainActivity : ComponentActivity() {
                                 "Overlay" -> editorProject.overlayLayers.firstOrNull { it.id == selectedLaneClipId }?.let { layer ->
                                     if (!changedByGesture) rememberUndo()
                                     changedByGesture = true
-                                    editorProject = TimelineEngine.updateOverlay(editorProject, layer.copy(transform = layer.transform.copy(
+                                    val updatedTransform = layer.transform.copy(
                                         x = (layer.transform.x + dx).coerceIn(-1f, 1f), y = (layer.transform.y + dy).coerceIn(-1f, 1f),
                                         scaleX = (layer.transform.scaleX * zoomChange).coerceIn(0.05f, 4f),
                                         scaleY = (layer.transform.scaleY * zoomChange).coerceIn(0.05f, 4f),
-                                        rotationDegrees = layer.transform.rotationDegrees + rotationChange)))
+                                        rotationDegrees = layer.transform.rotationDegrees + rotationChange)
+                                    overlayScale = updatedTransform.scaleX
+                                    editorProject = TimelineEngine.updateOverlay(editorProject, layer.copy(transform = updatedTransform))
                                 }
                                 else -> {
                                     val target = editorProject.videoTracks.flatten().firstOrNull { it.id == selectedLaneClipId } ?: selectedModelClip
                                     if (target != null) {
                                         if (!changedByGesture) rememberUndo()
                                         changedByGesture = true
-                                        editorProject = TimelineEngine.setVideoTransform(editorProject, target.id, target.transform.copy(
+                                        val updatedTransform = target.transform.copy(
                                             x = (target.transform.x + dx).coerceIn(-2f, 2f), y = (target.transform.y + dy).coerceIn(-2f, 2f),
                                             scaleX = (target.transform.scaleX * zoomChange).coerceIn(0.05f, 10f),
                                             scaleY = (target.transform.scaleY * zoomChange).coerceIn(0.05f, 10f),
-                                            rotationDegrees = target.transform.rotationDegrees + rotationChange))
+                                            rotationDegrees = target.transform.rotationDegrees + rotationChange)
+                                        editorProject = TimelineEngine.setVideoTransform(editorProject, target.id, updatedTransform)
+                                        val legacyId = target.id.toLongOrNull() ?: target.id.hashCode().toLong()
+                                        val legacyIndex = clipState.indexOfFirst { it.id == legacyId }
+                                        if (legacyIndex >= 0) clipState[legacyIndex] = clipState[legacyIndex].copy(
+                                            scale = updatedTransform.scaleX, rotationDegrees = updatedTransform.rotationDegrees)
                                     }
                                 }
                             }
