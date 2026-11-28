@@ -179,7 +179,16 @@ private fun TimelineVideoLayer(
         layerPlayer.prepare()
     }
     LaunchedEffect(frame.sourcePositionMs, playing) {
-        val target = (frame.sourcePositionMs - clip.sourceInMs).coerceIn(0L, clip.sourceLengthMs)
+        val sourceOffset = (frame.sourcePositionMs - clip.sourceInMs).coerceIn(0L, clip.sourceLengthMs)
+        val target = sourceOffset
+        // Keep secondary/PIP playback synchronized with the same authored speed curve
+        // used by the timeline planner and primary preview, rather than freezing at point zero.
+        if (!isImage && !clip.reverse) {
+            val liveSpeed = clip.speedAtSourceOffset(sourceOffset).coerceIn(0.1f, 8f)
+            if (kotlin.math.abs(layerPlayer.playbackParameters.speed - liveSpeed) > 0.01f) {
+                layerPlayer.setPlaybackSpeed(liveSpeed)
+            }
+        }
         if (kotlin.math.abs(layerPlayer.currentPosition - target) > 300L) {
             layerPlayer.seekTo(target)
         }
@@ -399,7 +408,7 @@ class MainActivity : ComponentActivity() {
 
     private fun renderClipsFromProject(): List<EditClip> {
         val imagesByUri = clipState.associateBy({ it.uri }, { it.isImage })
-        return editorProject.videoTracks.firstOrNull().orEmpty().map { clip ->
+        return editorProject.videoTracks.firstOrNull().orEmpty().sortedBy { it.timelineStartMs }.map { clip ->
             EditClip(uri = clip.sourceUri, durationMs = clip.sourceDurationMs, inMs = clip.sourceInMs, outMs = clip.sourceOutMs,
                 id = clip.id.toLongOrNull() ?: clip.id.hashCode().toLong(), speed = clip.speedPoints.firstOrNull()?.multiplier ?: 1f,
                 isImage = imagesByUri[clip.sourceUri] == true, rotationDegrees = clip.transform.rotationDegrees,
@@ -1758,7 +1767,7 @@ class MainActivity : ComponentActivity() {
         val timelineFrame = remember(editorProject, playhead) {
             TimelineRenderPlanner.at(editorProject, playhead)
         }
-        val selectedModelClip = editorProject.videoTracks.firstOrNull()?.getOrNull(selectedClip)
+        val selectedModelClip = editorProject.videoTracks.firstOrNull()?.sortedBy { it.timelineStartMs }?.getOrNull(selectedClip)
         val selectedFrameTransform = selectedModelClip?.let { model ->
             timelineFrame.video.firstOrNull { it.clip.id == model.id }?.transform
         } ?: selectedModelClip?.transform ?: Transform2D()
