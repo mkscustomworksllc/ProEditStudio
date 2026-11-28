@@ -435,4 +435,15 @@ class TimelineEngineTest {
         assertEquals(listOf(2_000L, 3_000L), splitOverlay.overlayLayers.sortedBy { it.timelineStartMs }.map { it.timelineStartMs })
         assertEquals(listOf(1_000L, 1_000L), splitOverlay.overlayLayers.map { it.durationMs })
     }
+    @Test fun snappingUsesNearbyEdgesAndIgnoresTheMovingClip() {
+        val moving = VideoClip(id = "moving", sourceUri = "content://video/moving", sourceDurationMs = 2_000L, timelineStartMs = 1_000L)
+        val target = VideoClip(id = "target", sourceUri = "content://video/target", sourceDurationMs = 3_000L, timelineStartMs = 4_000L)
+        val title = TextLayer(text = "Title", timelineStartMs = 8_000L, durationMs = 1_000L)
+        val project = EditorProject(videoTracks = listOf(listOf(moving, target)), textLayers = listOf(title))
+
+        assertEquals(4_000L, TimelineEngine.snapPosition(project, 3_920L, 120L, moving.id))
+        assertEquals(6_000L, TimelineEngine.snapPosition(project, 6_000L, 80L, moving.id))
+        assertEquals(8_000L, TimelineEngine.snapPosition(project, 7_920L, 120L, moving.id))
+    }
+
 }
