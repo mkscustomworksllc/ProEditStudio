@@ -2063,7 +2063,7 @@ class MainActivity : ComponentActivity() {
                 }
                 editorProject.audioTracks.forEachIndexed { trackIndex, track ->
                     TimelineLane(
-                        context, timelineScrollState, lanePixelsPerSecond, laneDensity, total, playhead,
+                        context, timelineScrollState, lanePixelsPerSecond, laneDensity, total, playhead, selectedLaneClipId,
                         "A${trackIndex + 1}", Color(0xFF55C99A),
                         track.sortedBy { it.timelineStartMs }.map { clip ->
                             Triple(clip.timelineStartMs, clip.sourceLengthMs, "${clip.id}|${clip.sourceUri.substringAfterLast('/').take(12)}")
@@ -2094,7 +2094,7 @@ class MainActivity : ComponentActivity() {
                 }
                 editorProject.textLayers.sortedBy { it.timelineStartMs }.let { layers ->
                     if (layers.isNotEmpty()) TimelineLane(
-                        context, timelineScrollState, lanePixelsPerSecond, laneDensity, total, playhead,
+                        context, timelineScrollState, lanePixelsPerSecond, laneDensity, total, playhead, selectedLaneClipId,
                         "TEXT", Color(0xFFE3B85C),
                         layers.map { Triple(it.timelineStartMs, it.durationMs, "${it.id}|T · ${it.text.take(16)}") },
                         onSelect = { blockIndex -> layers.getOrNull(blockIndex)?.let {
@@ -2118,7 +2118,7 @@ class MainActivity : ComponentActivity() {
                 }
                 editorProject.overlayLayers.sortedBy { it.timelineStartMs }.let { layers ->
                     if (layers.isNotEmpty()) TimelineLane(
-                        context, timelineScrollState, lanePixelsPerSecond, laneDensity, total, playhead,
+                        context, timelineScrollState, lanePixelsPerSecond, laneDensity, total, playhead, selectedLaneClipId,
                         "OVER", Color(0xFFB69AF0),
                         layers.map { Triple(it.timelineStartMs, it.durationMs, "${it.id}|▧ Overlay") },
                         onSelect = { blockIndex -> layers.getOrNull(blockIndex)?.let {
