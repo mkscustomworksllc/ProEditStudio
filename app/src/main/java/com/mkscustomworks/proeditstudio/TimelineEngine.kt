@@ -242,14 +242,13 @@ object TimelineEngine {
         val moving = ordered.removeAt(fromIndex)
         ordered.add(targetIndex.coerceIn(0, ordered.size), moving)
         if (ordered.size <= 1) return project
-        var cursor = ordered.first().timelineStartMs.coerceAtLeast(0L)
-        val positioned = ordered.mapIndexed { index, clip ->
-            val start = if (index == 0) cursor else {
-                val previous = ordered[index - 1]
-                (previous.timelineEndMs - if (previous.transitionOut == TransitionKind.NONE) 0L
-                    else previous.transitionDurationMs.coerceAtMost(previous.timelineLengthMs)).coerceAtLeast(0L)
-            }
-            clip.copy(timelineStartMs = start).also { cursor = it.timelineEndMs }
+        var nextStart = ordered.first().timelineStartMs.coerceAtLeast(0L)
+        val positioned = ordered.map { clip ->
+            val placed = clip.copy(timelineStartMs = nextStart)
+            val overlap = if (placed.transitionOut == TransitionKind.NONE) 0L
+                else placed.transitionDurationMs.coerceAtMost(placed.timelineLengthMs)
+            nextStart = (placed.timelineEndMs - overlap).coerceAtLeast(0L)
+            placed
         }
         val tracks = project.videoTracks.toMutableList()
         tracks[trackIndex] = positioned
