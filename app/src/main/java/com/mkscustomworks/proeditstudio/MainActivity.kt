@@ -67,6 +67,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.asImageBitmap
@@ -2058,10 +2059,11 @@ class MainActivity : ComponentActivity() {
                     ) {
                         Text(label, color = tint, fontSize = 9.sp, fontWeight = FontWeight.Bold,
                             modifier = Modifier.width(34.dp))
-                        Row(
-                            Modifier.weight(1f).horizontalScroll(timelineScrollState),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
+                        Box(Modifier.weight(1f).height(36.dp).clipToBounds()) {
+                            Row(
+                                Modifier.fillMaxSize().horizontalScroll(timelineScrollState),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
                             var previousEnd = 0L
                             blocks.forEachIndexed { blockIndex, block ->
                                 val gap = (block.first - previousEnd).coerceAtLeast(0L)
@@ -2128,9 +2130,14 @@ class MainActivity : ComponentActivity() {
                                 }
                                 previousEnd = block.first + block.second
                             }
+                            Spacer(Modifier.width((total / 1000f * lanePixelsPerSecond + 100f).dp))
+                            }
+                            val playheadDp = (playhead / 1000f * lanePixelsPerSecond).dp -
+                                with(laneDensity) { timelineScrollState.value.toDp() }
+                            Box(Modifier.offset(x = playheadDp).width(2.dp).fillMaxHeight()
+                                .background(Color(0xFFFF5967)))
                         }
                     }
-                    Spacer(Modifier.width((5f * lanePixelsPerSecond).dp))
                 }
                 editorProject.videoTracks.forEachIndexed { trackIndex, track ->
                     TimelineLane(
