@@ -1586,7 +1586,6 @@ class MainActivity : ComponentActivity() {
                             .build()
                     )
                     .setEnableFallback(true)
-                    .setEnableFormatFallback(true)
                     .build()
             )
             .addListener(object : Transformer.Listener {
