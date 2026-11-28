@@ -2882,7 +2882,13 @@ class MainActivity : ComponentActivity() {
                         horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text("${selectedLaneType} · ${selectedLaneClipId?.take(7) ?: "No clip selected"}",
                             color = Color(0xFF9AA7B6), fontSize = 9.sp, modifier = Modifier.padding(end = 4.dp))
-                        ToolAction("Split", selectedLaneClipId != null && when (selectedLaneType) {\n                            "Video" -> selectedVideoLayer?.let { playhead > it.timelineStartMs && playhead < it.timelineEndMs } == true\n                            "Audio" -> selectedAudioLayer?.let { playhead > it.timelineStartMs && playhead < it.timelineEndMs } == true\n                            "Text" -> selectedTextLayer?.let { playhead > it.timelineStartMs && playhead < it.timelineStartMs + it.durationMs } == true\n                            "Overlay" -> selectedOverlayLayer?.let { playhead > it.timelineStartMs && playhead < it.timelineStartMs + it.durationMs } == true\n                            else -> false\n                        }) {
+                        ToolAction("Split", selectedLaneClipId != null && when (selectedLaneType) {
+                            "Video" -> selectedVideoLayer?.let { playhead > it.timelineStartMs && playhead < it.timelineEndMs } == true
+                            "Audio" -> selectedAudioLayer?.let { playhead > it.timelineStartMs && playhead < it.timelineEndMs } == true
+                            "Text" -> selectedTextLayer?.let { playhead > it.timelineStartMs && playhead < it.timelineStartMs + it.durationMs } == true
+                            "Overlay" -> selectedOverlayLayer?.let { playhead > it.timelineStartMs && playhead < it.timelineStartMs + it.durationMs } == true
+                            else -> false
+                        }) {
                             val id = selectedLaneClipId ?: return@ToolAction
                             rememberUndo()
                             val beforeSplit = editorProject
