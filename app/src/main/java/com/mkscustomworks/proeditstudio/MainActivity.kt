@@ -2537,7 +2537,7 @@ class MainActivity : ComponentActivity() {
                 when (activeTool) {
                     "Edit" -> Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 5.dp)) {
                         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                            ToolAction("Split", selected != null) { splitAtPlayhead() }
+                        ToolAction("Split", selectedLaneClipId != null && ((selectedLaneType == "Video" && selectedVideoLayer?.let { playhead > it.timelineStartMs && playhead < it.timelineEndMs } == true) || (selectedLaneType == "Audio" && selectedAudioLayer?.let { playhead > it.timelineStartMs && playhead < it.timelineEndMs } == true) || (selectedLaneType == "Text" && selectedTextLayer?.let { playhead > it.timelineStartMs && playhead < it.timelineStartMs + it.durationMs } == true) || (selectedLaneType == "Overlay" && selectedOverlayLayer?.let { playhead > it.timelineStartMs && playhead < it.timelineStartMs + it.durationMs } == true))) {
                             ToolAction("Duplicate", selected != null) { duplicateSelected() }
                             ToolAction("Delete", selected != null) { deleteSelected() }
                             ToolAction("Move ‹", selectedClip > 0) { moveSelected(-1) }
