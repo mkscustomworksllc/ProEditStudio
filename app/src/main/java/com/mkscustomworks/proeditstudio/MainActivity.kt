@@ -1356,7 +1356,7 @@ class MainActivity : ComponentActivity() {
                 .setImageDurationMs(layer.durationMs.coerceAtLeast(1L)).build()
             addVisual(
                 CompositionVisualInput(overlayLayer = layer),
-                EditedMediaItem.Builder(mediaItem).setRemoveAudio(true).build(),
+                EditedMediaItem.Builder(mediaItem).setRemoveAudio(true).setFrameRate(exportFps).build(),
                 layer.timelineStartMs
             )
         }
@@ -1366,7 +1366,7 @@ class MainActivity : ComponentActivity() {
                 .setImageDurationMs(layer.durationMs.coerceAtLeast(1L)).build()
             addVisual(
                 CompositionVisualInput(textLayer = layer),
-                EditedMediaItem.Builder(mediaItem).setRemoveAudio(true).build(),
+                EditedMediaItem.Builder(mediaItem).setRemoveAudio(true).setFrameRate(exportFps).build(),
                 layer.timelineStartMs
             )
         }
@@ -1427,7 +1427,8 @@ class MainActivity : ComponentActivity() {
                         clip.speedPoints.firstOrNull { it.timeMs * 1_000L > timeUs }?.timeMs?.times(1_000L) ?: C.TIME_UNSET
                 }
                 val edited = EditedMediaItem.Builder(mediaBuilder.build())
-                    .setRemoveAudio(true)
+                     .setRemoveAudio(true)
+                    .setFrameRate(exportFps)
                     .setSpeed(speedProvider)
                     .setEffects(androidx.media3.transformer.Effects(emptyList(), effects))
                     .build()
