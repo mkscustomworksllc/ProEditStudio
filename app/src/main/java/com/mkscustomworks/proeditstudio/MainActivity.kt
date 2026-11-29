@@ -537,8 +537,15 @@ class MainActivity : ComponentActivity() {
                 playbackDiagnostic = "Seeking preview frame"
             }
             target.isGap -> {
-                p.pause()
-                playbackDiagnostic = "Timeline gap · next clip at ${target.nextClip?.timelineStartMs ?: 0L} ms"
+                val nextIndex = target.nextClipIndex
+                if (nextIndex != null) {
+                    selectedClip = nextIndex.coerceIn(0, clipState.lastIndex)
+                    p.seekTo(nextIndex, 0L)
+                    playbackDiagnostic = "Gap skipped · positioned at next clip"
+                } else {
+                    p.pause()
+                    playbackDiagnostic = "Timeline gap"
+                }
             }
             else -> {
                 p.pause()
@@ -1792,7 +1799,8 @@ class MainActivity : ComponentActivity() {
             var fallbackClockStartedAt = 0L
             var fallbackClockStartPosition = 0L
             while (true) {
-                val timelineEnd = editorProject.videoTracks.flatten().maxOfOrNull { it.timelineEndMs } ?: 0L
+                // Include audio, titles and overlays after the last video frame in playback time.
+                val timelineEnd = editorProject.durationMs
                 val primaryEnd = editorProject.videoTracks.firstOrNull().orEmpty()
                     .maxOfOrNull { it.timelineEndMs } ?: 0L
                 if (!timelinePlaybackActive) {
