@@ -28,7 +28,8 @@ data class TimelineViewport(
         return copy(pixelsPerSecond = nextScale, scrollOffsetMs = nextOffset)
     }
     fun scrollBy(deltaPx: Float, contentDurationMs: Long): TimelineViewport {
-        val maxOffset = max(0L, contentDurationMs - viewportWidthPx / pixelsPerMs)
+        val visibleDurationMs = (viewportWidthPx / pixelsPerMs).toLong()
+        val maxOffset = max(0L, contentDurationMs - visibleDurationMs)
         val next = (scrollOffsetMs + deltaPx / pixelsPerMs).toLong().coerceIn(0L, maxOffset)
         return copy(scrollOffsetMs = next)
     }
