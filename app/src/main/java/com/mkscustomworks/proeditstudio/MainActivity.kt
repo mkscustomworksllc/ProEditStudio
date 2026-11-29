@@ -1537,6 +1537,30 @@ class MainActivity : ComponentActivity() {
         return Composition.Builder(sequences).setVideoCompositorSettings(compositorSettings).build()
     }
 
+    /** Rejects corrupt or header-only MP4s before they are published to the user's gallery. */
+    private fun validateExportOutput(file: File): String? {
+        if (!file.exists() || file.length() <= 0L) return "The encoder produced an empty file"
+        val retriever = android.media.MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(file.absolutePath)
+            val duration = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)
+                ?.toLongOrNull() ?: 0L
+            val width = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
+                ?.toIntOrNull() ?: 0
+            val height = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
+                ?.toIntOrNull() ?: 0
+            when {
+                duration <= 0L -> "The MP4 has no readable duration"
+                width <= 0 || height <= 0 -> "The MP4 has no readable video stream"
+                else -> null
+            }
+        } catch (error: Exception) {
+            "The MP4 could not be decoded for validation: ${error.message ?: error.javaClass.simpleName}"
+        } finally {
+            try { retriever.release() } catch (_: Exception) { }
+        }
+    }
+
     private fun exportProject() {
         if (clipState.isEmpty() || exporting) return
         editorProject = buildProjectModel()
@@ -1581,9 +1605,12 @@ class MainActivity : ComponentActivity() {
             override fun onCompleted(composition: Composition, exportResult: ExportResult) {
                 runOnUiThread {
                     try {
-                        if (!output.exists() || output.length() <= 0L) {
+                        val validationError = validateExportOutput(output)
+                        if (validationError != null) {
                             exporting = false
-                            status = "Export failed: encoder produced an empty video file"
+                            activeTransformer = null
+                            activeExportFile = null
+                            status = "Export validation failed: $validationError"
                             output.delete()
                             return@runOnUiThread
                         }
@@ -1640,6 +1667,8 @@ class MainActivity : ComponentActivity() {
         activeTransformer = transformer
         activeExportFile = output
         try {
+            // Avoid competing decoder/encoder resource pressure on mobile devices.
+            player?.pause()
             transformer.start(composition, output.absolutePath)
             status = "Exporting multi-track project…"
         } catch (e: Exception) {
