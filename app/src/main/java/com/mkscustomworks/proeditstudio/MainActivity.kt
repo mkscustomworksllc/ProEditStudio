@@ -1442,12 +1442,15 @@ class MainActivity : ComponentActivity() {
                 val source = MediaItem.Builder().setUri(Uri.parse(clip.sourceUri))
                     .setClippingConfiguration(MediaItem.ClippingConfiguration.Builder()
                         .setStartPositionMs(clip.sourceInMs).setEndPositionMs(clip.sourceOutMs).build()).build()
-                val speed = clip.speedPoints.firstOrNull()?.multiplier ?: 1f
+                val audioSpeedProvider = object : SpeedProvider {
+                    override fun getSpeed(presentationTimeUs: Long): Float =
+                        clip.speedAtSourceOffset(presentationTimeUs / 1_000L).coerceIn(0.1f, 8f)
+                    override fun getNextSpeedChangeTimeUs(timeUs: Long): Long =
+                        clip.speedPoints.firstOrNull { it.timeMs * 1_000L > timeUs }
+                            ?.timeMs?.times(1_000L) ?: C.TIME_UNSET
+                }
                 val audioItem = EditedMediaItem.Builder(source).setRemoveVideo(true)
-                    .setSpeed(object : SpeedProvider {
-                        override fun getSpeed(presentationTimeUs: Long) = speed
-                        override fun getNextSpeedChangeTimeUs(timeUs: Long) = C.TIME_UNSET
-                    })
+                    .setSpeed(audioSpeedProvider)
                     .setEffects(androidx.media3.transformer.Effects(createAudioProcessors(clip.volume), emptyList()))
                     .build()
                 val builder = EditedMediaItemSequence.Builder(setOf(C.TRACK_TYPE_AUDIO))
