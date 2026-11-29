@@ -48,9 +48,10 @@ class EditorCommands(initial: EditorProject = EditorProject(), historyDepth: Int
         return next
     }
     fun duplicateVideo(id: String, atMs: Long? = null): EditorProject {
+        val previousIds = project.videoTracks.flatten().map { it.id }.toSet()
         val next = session.transact { TimelineEngine.duplicateVideo(it, id, atMs) }
-        next.videoTracks.flatten().filter { candidate -> candidate.id !in project.videoTracks.flatten().map { it.id } }
-            .maxByOrNull { it.createdOrderFallback() } // no-op tie breaker; selection below uses the new clip identity
+        next.videoTracks.flatten().firstOrNull { it.id !in previousIds }
+            ?.let { session.select(TrackKind.VIDEO, it.id) }
         return next
     }
     fun addAudio(clip: AudioClip, track: Int = 0): EditorProject {
