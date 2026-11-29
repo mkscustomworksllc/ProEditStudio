@@ -528,34 +528,23 @@ class MainActivity : ComponentActivity() {
 
     private fun seekTimeline(positionMs: Long) {
         if (clipState.isEmpty()) return
-        val primaryTrack = editorProject.videoTracks.firstOrNull().orEmpty().sortedBy { it.timelineStartMs }
-        if (primaryTrack.isNotEmpty()) {
-            val end = primaryTrack.maxOfOrNull { it.timelineEndMs } ?: 0L
-            val targetPosition = positionMs.coerceIn(0L, end)
-            val targetClip = primaryTrack.firstOrNull {
-                targetPosition >= it.timelineStartMs && targetPosition < it.timelineEndMs
-            } ?: primaryTrack.last()
-            val targetIndex = primaryTrack.indexOf(targetClip).coerceIn(0, clipState.lastIndex)
-            val localTimeline = (targetPosition - targetClip.timelineStartMs).coerceIn(0L, targetClip.timelineLengthMs)
-            val sourceOffset = targetClip.sourceOffsetForTimelineOffset(localTimeline)
-            selectedClip = targetIndex
-            player?.seekTo(targetIndex, sourceOffset)
-            return
-        }
-        var remaining = positionMs.coerceIn(0L, clipState.sumOf { it.lengthMs })
-        var targetIndex = clipState.lastIndex
-        var localPosition = clipState.last().lengthMs
-        for (i in clipState.indices) {
-            val length = clipState[i].lengthMs
-            if (remaining <= length || i == clipState.lastIndex) {
-                targetIndex = i
-                localPosition = (remaining.coerceIn(0L, length) * clipState[i].speed).toLong()
-                break
+        val target = TimelinePlaybackMapper.locate(editorProject, positionMs)
+        val p = player ?: return
+        when {
+            target.clipIndex != null -> {
+                selectedClip = target.clipIndex.coerceIn(0, clipState.lastIndex)
+                p.seekTo(target.clipIndex, target.sourceOffsetMs)
+                playbackDiagnostic = "Seeking preview frame"
             }
-            remaining -= length
+            target.isGap -> {
+                p.pause()
+                playbackDiagnostic = "Timeline gap · next clip at ${target.nextClip?.timelineStartMs ?: 0L} ms"
+            }
+            else -> {
+                p.pause()
+                playbackDiagnostic = "At end of primary video"
+            }
         }
-        selectedClip = targetIndex
-        player?.seekTo(targetIndex, localPosition)
     }
 
     private fun duplicateSelectedAsPip() {
@@ -2102,7 +2091,12 @@ class MainActivity : ComponentActivity() {
                 Text(timeText(playhead), color = Color.White, fontSize = 12.sp)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(28.dp)) {
                     Text("⏮", color = Color.White, modifier = Modifier.clickable(enabled = clipState.isNotEmpty()) {
-                        exo.seekTo((exo.currentMediaItemIndex - 1).coerceAtLeast(0), 0L)
+                        val ordered = editorProject.videoTracks.firstOrNull().orEmpty().sortedBy { it.timelineStartMs }
+                        val index = (exo.currentMediaItemIndex - 1).coerceAtLeast(0)
+                        ordered.getOrNull(index)?.let { clip ->
+                            playhead = clip.timelineStartMs
+                            seekTimeline(playhead)
+                        }
                     })
                     Text(if (isPlaying) "Ⅱ" else "▶", color = Color.White, fontSize = 22.sp,
                         modifier = Modifier.clickable(enabled = clipState.isNotEmpty()) {
@@ -2110,22 +2104,33 @@ class MainActivity : ComponentActivity() {
                                 timelinePlaybackActive = false
                                 exo.pause()
                             } else {
-                                timelinePlaybackActive = true
                                 if (exo.mediaItemCount == 0) rebuildPlaylist(selectedClip, 0L)
-                                if (exo.playbackState == Player.STATE_IDLE) exo.prepare()
-                                if (exo.playbackState != Player.STATE_ENDED) {
-                                    exo.playWhenReady = true
-                                    exo.play()
-                                } else if (playhead >= total) {
-                                    playhead = 0L
-                                    exo.seekTo(0L)
-                                    exo.playWhenReady = true
-                                    exo.play()
+                                val target = TimelinePlaybackMapper.locate(editorProject, playhead)
+                                when {
+                                    target.clipIndex != null -> exo.seekTo(target.clipIndex, target.sourceOffsetMs)
+                                    target.nextClipIndex != null -> {
+                                        // Resume after a primary-track gap at the next authored clip.
+                                        playhead = target.nextClip!!.timelineStartMs
+                                        exo.seekTo(target.nextClipIndex, 0L)
+                                    }
+                                    exo.playbackState == Player.STATE_ENDED || playhead >= total -> {
+                                        playhead = 0L
+                                        exo.seekTo(0, 0L)
+                                    }
                                 }
+                                timelinePlaybackActive = true
+                                if (exo.playbackState == Player.STATE_IDLE) exo.prepare()
+                                exo.playWhenReady = true
+                                exo.play()
                             }
                         })
                     Text("⏭", color = Color.White, modifier = Modifier.clickable(enabled = clipState.isNotEmpty()) {
-                        exo.seekTo((exo.currentMediaItemIndex + 1).coerceAtMost((clipState.size - 1).coerceAtLeast(0)), 0L)
+                        val ordered = editorProject.videoTracks.firstOrNull().orEmpty().sortedBy { it.timelineStartMs }
+                        val index = (exo.currentMediaItemIndex + 1).coerceAtMost((ordered.size - 1).coerceAtLeast(0))
+                        ordered.getOrNull(index)?.let { clip ->
+                            playhead = clip.timelineStartMs
+                            seekTimeline(playhead)
+                        }
                     })
                 }
                 Text(timeText(total), color = Color(0xFF9299A5), fontSize = 12.sp)
@@ -2144,7 +2149,10 @@ class MainActivity : ComponentActivity() {
                         modifier = Modifier.clickable { picker.launch(arrayOf("video/*", "image/*")) })
                 }
                 Slider(value = playhead.toFloat().coerceIn(0f, total.toFloat()),
-                    onValueChange = { seekTimeline(it.toLong()) }, valueRange = 0f..total.toFloat(),
+                    onValueChange = { value ->
+                        playhead = value.toLong()
+                        seekTimeline(playhead)
+                    }, valueRange = 0f..total.toFloat(),
                     enabled = clipState.isNotEmpty(), modifier = Modifier.fillMaxWidth().height(26.dp).padding(horizontal = 8.dp))
                 // Additional lanes use the same time scale so clips line up by timeline position.
                 val lanePixelsPerSecond = 34f * timelineZoom
